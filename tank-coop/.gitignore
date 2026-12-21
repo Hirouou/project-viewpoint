@@ -1,0 +1,4 @@
+.godot/
+build/
+*.keystore
+*.import.bak
