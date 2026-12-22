@@ -10,7 +10,9 @@ const POSTS := ["mot", "ati", "cap", "fog"]
 const SEAT := {"mot": "driver", "ati": "gunner", "cap": "commander"}
 const OPTIC := {"mot": "visor", "ati": "scope", "cap": "peri"}
 const EYE_CTL := {"mot": "visor", "ati": "scope", "cap": "periscope"}
-const STAND := {"mot": Vector3(-1.45, 0, -2.0), "ati": Vector3(1.45, 0, -0.95), "cap": Vector3(-1.45, 0, 1.75), "fog": Vector3(-0.15, 0, 1.55)}
+const STAND := {"mot": TankInt.SEATS.driver.pos, "ati": TankInt.SEATS.gunner.pos, "cap": TankInt.SEATS.commander.pos, "fog": TankInt.SEATS.loader.pos}
+## Where the close-up camera sits for each post.
+const FACE := {"mot": Vector3(-0.86, 1.36, -2.78), "ati": Vector3(0.98, 1.68, -1.86), "cap": Vector3(-0.74, 2.70, 1.16), "fog": Vector3(-0.42, 1.72, 0.70)}
 
 var story: Dictionary
 var data: Dictionary
@@ -50,6 +52,8 @@ var input_r := 0.0
 var in_trav := 0.0
 var in_elev := 0.0
 var mg_hold := false
+var bow_hold := false
+var bow_ok := false  # sight inside the bow gun's arc
 var goal := Vector2.INF
 var hold_left := 0.0
 var marks := []
@@ -311,19 +315,24 @@ func _react(what: String, a: Array) -> void:
 		near = clampf(1.0 - a[0].distance_to(tank_pos) / 60.0, 0.0, 1.0)
 	match what:
 		"mg":
-			ext.mg_kick()
-			Fx.tracer(combat, ext.mg_muzzle.global_position, a[0])
-			Sfx.play("mg", 0.55 if my_post == "cap" else 0.3)
+			var mine := "ati" if a[2] == 1 else "cap"
+			if a[2] == 1:
+				ext.bow_kick()
+				inner.bow_in.position.z = -2.38
+			else:
+				ext.mg_kick()
+			Fx.tracer(combat, (ext.bow_muzzle if a[2] == 1 else ext.mg_muzzle).global_position, a[0])
+			Sfx.play("mg", 0.55 if my_post == mine else 0.3, 0.86 if a[2] == 1 else 1.0)
 			if a[1] != 1:
 				Fx.sparks(combat, a[0], 5)
-			if my_post == "cap":
+			if my_post == mine:
 				shake = maxf(shake, 0.10)
 				if a[1] > 0:
 					hitmark = 0.22
 					hitkill = false
 		"mg_belt":
 			Sfx.play("mg_belt", 0.9)
-		"mg_jam":
+		"mg_jam", "bow_jam":
 			Sfx.play("hiss", 0.5)
 		"shell":
 			if a[2] < 2:
@@ -381,13 +390,14 @@ func _talk_about(what: String, a: Array) -> void:
 			elif a[1] == Combat.TURRET:
 				bark("gundown", 1.0, 5.0, true)
 			else:
-				bark("mgkill" if mg_hold else "kill", 0.4, 8.0)
+				bark("mgkill" if mg_hold or bow_hold else "kill", 0.4, 8.0)
 		"squish":
 			bark("squish", 0.8, 14.0)
 		"mg_jam":
 			bark("mgjam", 1.0, 20.0)
 		"mg_belt":
-			bark("belt", 0.8, 20.0)
+			if a.is_empty():
+				bark("belt", 0.8, 20.0)
 		"howl":
 			bark("howl", 1.0, 25.0)
 		"toll":
@@ -469,6 +479,7 @@ func resupply() -> void:
 	ap = 24
 	he = 24
 	combat.mg_ammo = Combat.MG_BELT
+	combat.bow_ammo = Combat.BOW_BELT
 	hull = minf(100.0, hull + 35.0)
 	event("notice", ["MUNIÇÃO REABASTECIDA"])
 
@@ -555,6 +566,7 @@ func _do(id: int, what: String, arg) -> void:
 				in_trav = 0.0
 				in_elev = 0.0
 				mg_hold = false
+				bow_hold = false
 				event("posts", [p])
 		"fire":
 			if post == "ati":
@@ -574,6 +586,8 @@ func _do(id: int, what: String, arg) -> void:
 		"belt":
 			if post == "cap" and combat.mg_ammo < Combat.MG_BELT:
 				combat.load_belt()
+			elif post == "ati" and combat.bow_ammo < Combat.BOW_BELT:
+				combat.load_bow()
 		"mark":
 			if post == "cap" and arg is Vector2:
 				marks = [[arg.x, arg.y]]
@@ -602,6 +616,7 @@ func _take_input(post: String, a: Array) -> void:
 		"ati":
 			in_trav = clampf(float(a[0]), -1, 1)
 			in_elev = clampf(float(a[1]), -1, 1)
+			bow_hold = float(a[2]) > 0.5
 		"cap":
 			peri_yaw = float(a[0])
 			peri_pitch = clampf(float(a[1]), -0.5, 0.45)
@@ -633,7 +648,7 @@ func use(c: String) -> void:
 		"visor", "scope", "periscope", "mg_trigger":
 			if EYE_CTL.get(my_post, "") == c or c == "mg_trigger" and my_post == "cap":
 				eye_in = true
-		"mg_belt":
+		"mg_belt", "bow_mg":
 			act("belt")
 		"trigger":
 			act("fire")
@@ -707,6 +722,8 @@ func host_step(dt: float) -> void:
 			leaks = [false, false, false, false, false]
 			combat.mg_ammo = Combat.MG_BELT
 			combat.mg_heat = 0.0
+			combat.bow_ammo = Combat.BOW_BELT
+			combat.bow_heat = 0.0
 			event("retry", [])
 			mission.restart()
 			event("objective", [mission.text])
@@ -720,6 +737,7 @@ func host_step(dt: float) -> void:
 			input_l = 0.0
 			input_r = 0.0
 			mg_hold = false
+			bow_hold = false
 			event("posts", [q])
 			event("notice", ["A tripulação assumiu o posto vago"])
 	if hud:
@@ -733,6 +751,8 @@ func host_step(dt: float) -> void:
 		var d := Basis.from_euler(Vector3(peri_pitch, peri_yaw, 0)) * Vector3.FORWARD
 		var muzzle: Vector3 = ext.mg_muzzle.global_position
 		combat.fire_mg(muzzle, (ext.cam_peri.global_position + d * 45.0 - muzzle).normalized())
+	if bow_hold and bow_ok:
+		combat.fire_bow(ext.bow_muzzle.global_position, -ext.bow.global_basis.z)
 	# steam
 	fire_heat = maxf(0.05, fire_heat - dt * 0.011)
 	var lost := 0
@@ -812,7 +832,7 @@ func _pack_state() -> Array:
 	var bits := 0
 	for i in leaks.size():
 		bits |= int(leaks[i]) << i
-	return [tank_pos.x, tank_pos.z, tank_yaw, tank_speed, yaw_rate, turret_yaw, gun_pitch, peri_yaw, peri_pitch, pressure, fire_heat, hull, breech, ap, he, combat.mg_ammo, combat.mg_heat, combat.mg_jam, bits, want_shell, goal, hold_left, input_l, input_r, order]
+	return [tank_pos.x, tank_pos.z, tank_yaw, tank_speed, yaw_rate, turret_yaw, gun_pitch, peri_yaw, peri_pitch, pressure, fire_heat, hull, breech, ap, he, combat.mg_ammo, combat.mg_heat, combat.mg_jam, bits, want_shell, goal, hold_left, input_l, input_r, order, combat.bow_ammo, combat.bow_heat, combat.bow_jam]
 
 
 @rpc("authority", "unreliable_ordered")
@@ -846,6 +866,9 @@ func _snap(a: Array, foes: Array) -> void:
 	input_l = a[22]
 	input_r = a[23]
 	order = a[24]
+	combat.bow_ammo = a[25]
+	combat.bow_heat = a[26]
+	combat.bow_jam = a[27]
 	combat.apply_snapshot(foes)
 
 
@@ -855,6 +878,9 @@ func _place_ext(dt: float) -> void:
 	ext.position = tank_pos + Vector3(0, 0.03 * sin(_t * 9.0) * rough, 0)
 	ext.rotation = Vector3(0.010 * sin(_t * 5.3) * rough, tank_yaw, 0.012 * sin(_t * 4.1) * rough)
 	ext.animate(tank_speed, yaw_rate, turret_yaw, gun_pitch, peri_yaw - tank_yaw - turret_yaw, absf(input_l + input_r) * 0.5, dt, peri_pitch)
+	# the bow gun converges on whatever the sight is laid on
+	var sight := ext.cam_scope.global_transform
+	bow_ok = ext.aim_bow(sight.origin - sight.basis.z * 32.0)
 
 
 func _draw_world(dt: float) -> void:
@@ -873,8 +899,10 @@ func _cabin(dt: float) -> void:
 	inner.lever_r.rotation.x = lerpf(inner.lever_r.rotation.x, -input_r * 0.5, 1.0 - exp(-10.0 * dt))
 	inner.peri_tube.rotation.y = wrapf(peri_yaw - tank_yaw, -PI, PI)
 	inner.mg_trigger.rotation.x = 0.35 if mg_hold else 0.0
+	inner.bow_in.rotation = ext.bow.rotation * 0.6
+	inner.bow_in.position.z = lerpf(inner.bow_in.position.z, -2.42, 1.0 - exp(-30.0 * dt))
 	var shiver := shake * 0.5 * sin(_t * 70.0)
-	var vals := {"drv_pressure": pressure, "drv_speed": absf(tank_speed) / 6.0, "drv_hull": hull / 100.0, "boiler": pressure, "mg_heat": combat.mg_heat, "bearing": fposmod(-turret_yaw, TAU) / TAU}
+	var vals := {"drv_pressure": pressure, "drv_speed": absf(tank_speed) / 6.0, "drv_hull": hull / 100.0, "boiler": pressure, "mg_heat": combat.mg_heat, "bow_heat": combat.bow_heat, "bearing": fposmod(-turret_yaw, TAU) / TAU}
 	for n in vals:
 		inner.needles[n].rotation.z = lerp_angle(inner.needles[n].rotation.z, TankInt.gauge_angle(vals[n]) + shiver, 1.0 - exp(-7.0 * dt))
 	inner.lamps.gun_ready.visible = breech > 0
@@ -906,6 +934,7 @@ func _cabin(dt: float) -> void:
 		var at := Vector3(randf_range(-2.0, 2.0), randf_range(1.5, 2.2), randf_range(-2.6, 0.5))
 		_in_burst(at, 7, [Color(1, 0.9, 0.6, 1), Color(1, 0.5, 0.15, 1), Color(0.6, 0.1, 0, 0)], 0.5, 1.0, 3.5, 0.02, 0.05, Vector3(0, -7, 0), "halo", true)
 		_in_burst(at, 5, [Color(0.08, 0.07, 0.065, 0.5), Color(0.08, 0.07, 0.065, 0.35), Color(0.06, 0.05, 0.05, 0)], 2.6, 0.1, 0.5, 0.25, 0.7, Vector3(0, 0.15, 0), "puff", false)
+	_work(dt)
 	for a in avatars:
 		var av: Avatar = avatars[a]
 		var talking: bool = not voice.now.is_empty() and voice.now[0] == a
@@ -914,6 +943,101 @@ func _cabin(dt: float) -> void:
 		av.body.rotation.z = shake * 0.22 * sin(_t * 23.0 + av.position.z * 3.0)
 
 var _last_turn := Vector2.INF
+var _job := ""
+var close_on := ""  # whose face the camera is on this frame
+var _job_t := 0.0
+var _at_breech := false
+
+
+## Everybody's hands on their own controls, and the loader on the move.
+func _work(dt: float) -> void:
+	if avatars.is_empty():
+		return
+	var back := inner.global_transform.affine_inverse()
+	var on := func(n: Node3D, p: Vector3) -> Vector3: return back * (n.global_transform * p)
+	avatars.mot.hands = [on.call(inner.lever_l, Vector3(0, 0.70, 0.03)), on.call(inner.lever_r, Vector3(0, 0.70, 0.03))]
+	var right: Vector3 = on.call(inner.bow_in, Vector3(0, -0.08, 0.60)) if bow_hold else on.call(inner.wheel_elev, Vector3(0.18, 0, 0.09))
+	avatars.ati.hands = [on.call(inner.wheel_trav, Vector3(0.215, 0, 0.09)), right]
+	avatars.cap.hands = [on.call(inner.peri_tube, Vector3(-0.25, -0.2, 0.03)), on.call(inner.peri_tube, Vector3(0.25, -0.2, 0.03))]
+	if close_on == "cap":
+		avatars.cap.hands = [Vector3.INF, Vector3.INF]
+	else:
+		avatars.cap.look_yaw = clampf(wrapf(peri_yaw - tank_yaw, -PI, PI), -0.9, 0.9)
+	if close_on != "ati":
+		avatars.ati.look_yaw = 0.0
+	if close_on != "mot":
+		avatars.mot.look_yaw = clampf((input_r - input_l) * 0.3, -0.4, 0.4)
+	if close_on != "fog":
+		_loader(dt)
+	close_on = ""
+
+
+## Rack, breech, coal, furnace, valves: one pair of legs for all of it.
+func _loader(dt: float) -> void:
+	var a: Avatar = avatars.fog
+	_job_t += dt
+	var leak := leaks.find(true)
+	var want := "leak" if leak >= 0 else "rack" if breech == 0 and not _at_breech else "breech" if breech == 0 else ""
+	if want == "" and _job == "breech" and _job_t < 0.7:
+		want = "breech"
+	if want == "":
+		_at_breech = false
+		if fire_heat < 0.8:
+			want = "burn" if _job == "coal" and _job_t > 1.5 or _job == "burn" and _job_t < 1.4 else "coal"
+		else:
+			want = "watch"
+	if want == "rack" and _job == "rack" and _job_t > 1.7:
+		_at_breech = true
+		want = "breech"
+	if want != _job:
+		_job = want
+		_job_t = 0.0
+		var item := ""
+		if want == "breech" and breech == 0:
+			item = "HE" if want_shell == 1 else "AP"
+		elif want == "burn":
+			item = "coal"
+		a.set_held(item)
+	var spot := TankInt.SEATS.loader.pos as Vector3
+	var yaw := -0.45
+	var grip := [Vector3.INF, Vector3.INF]
+	match want:
+		"rack":
+			spot = Vector3(1.72, 0, 0.95)
+			yaw = -PI * 0.5
+			var y := 0.95 if want_shell == 1 else 1.38
+			grip = [Vector3(2.2, y, 0.72), Vector3(2.2, y, 1.12)]
+		"breech":
+			spot = Vector3(0.42, 0, 1.26 - 0.10 * clampf(_job_t - 0.6, 0.0, 1.0))
+			yaw = 0.0
+			if breech > 0:
+				a.set_held("")
+				grip = [Vector3(0.28, 1.42, 0.55), Vector3(0.62, 1.30, 0.42)]
+		"coal":
+			spot = Vector3(1.72, 0, 1.55)
+			yaw = PI + 0.35
+			var dig := 0.10 * sin(_job_t * 5.0)
+			grip = [Vector3(1.98, 0.85 + dig, 2.02), Vector3(1.66, 1.05 + dig, 1.98)]
+		"burn":
+			spot = Vector3(1.02, 0, 1.18 + 0.12 * sin(clampf(_job_t * 2.2, 0, PI)))
+			yaw = PI
+		"leak":
+			var v: Vector3 = TankInt.LEAKS[leak]
+			spot = Vector3(clampf(v.x, -0.3, 1.7), 0, clampf(v.z, 1.1, 1.5))
+			yaw = atan2(-(v.x - spot.x), -(v.z - spot.z))
+			var turn := Vector3(cos(_t * 3.0), 0, sin(_t * 3.0)) * 0.09
+			grip = [v - turn, v + turn]
+		"watch":
+			# beside the breech, hand on the guard, waiting for the next round
+			spot = Vector3(-0.32, 0, 0.62)
+			yaw = -1.05
+			grip = [Vector3(0.09, 1.70, 0.40), Vector3(0.09, 1.36, 0.70)]
+	var to := spot - a.target_pos
+	a.target_pos += to.limit_length(2.1 * dt)
+	a.target_yaw = yaw if to.length() < 0.5 else atan2(-to.x, -to.z)
+	if a.held.get_child_count() > 0 and want != "coal":
+		grip = [Vector3.INF, Vector3.INF]
+	a.hands = grip if to.length() < 0.35 else [Vector3.INF, Vector3.INF]
 
 
 func _in_burst(at: Vector3, n: int, ramp: Array, life: float, v0: float, v1: float, s0: float, s1: float, grav: Vector3, tex: String, add: bool) -> void:
@@ -950,9 +1074,10 @@ func _feel_hit(ang: float, amount: float, burning: int) -> void:
 	inner.add_child(l)
 	l.position = at + inward * 0.3
 	l.light_color = Color(1.0, 0.5, 0.2)
-	l.light_energy = 5.0 * f + 2.0
+	l.light_energy = 4.0 * f + 1.5
 	l.omni_range = 3.2
 	l.light_cull_mask = 2
+	l.layers = 2
 	var tw := l.create_tween()
 	tw.tween_property(l, "light_energy", 0.0, 0.7)
 	tw.tween_callback(l.queue_free)
@@ -981,7 +1106,10 @@ func _seat_avatars(snap: bool) -> void:
 	for p in POSTS:
 		var a: Avatar = avatars[p]
 		a.target_pos = STAND[p]
-		a.target_yaw = PI if p == "fog" and posts.get("fog", 0) == 0 and false else 0.0
+		a.target_yaw = 0.0
+		a.look_yaw = 0.0
+		a.hands = [Vector3.INF, Vector3.INF]
+		a.set_held("")
 		a.seated = p != "fog"
 		if snap:
 			a.position = a.target_pos
@@ -991,7 +1119,7 @@ func _seat_avatars(snap: bool) -> void:
 
 func _eye() -> Vector3:
 	if my_post == "fog":
-		return Vector3(-0.15, 1.62, 1.35)
+		return TankInt.SEATS.loader.eye
 	return TankInt.SEATS[SEAT[my_post]].eye
 
 
@@ -1184,34 +1312,30 @@ func _crew_shot(f: float) -> void:
 		who = _last_face
 	_last_face = who
 	for p in POSTS:
-		avatars[p].visible = p == who or who == "rad"
-		avatars[p].seated = who == "rad" and p != "fog"
-	var I := inner.position
-	var spot := Vector3(-0.35, 0, 0.35)
-	var eye := Vector3(-0.35, 1.68, 1.02)
-	match who:
-		"mot":
-			spot = Vector3(-0.4, 0, -1.2)
-			eye = Vector3(-0.62, 1.66, -0.52)
-		"ati", "cap":
-			spot = Vector3(0.0, 0, 1.55)
-			eye = Vector3(0.0 if who == "ati" else -0.16, 1.68, 0.88)
+		avatars[p].visible = true
+		avatars[p].seated = p != "fog"
 	if who == "rad":
-		for p in POSTS:
-			avatars[p].target_pos = STAND[p]
-			avatars[p].target_yaw = 0.0
-		cam.global_position = I + Vector3(-0.55 + 0.1 * f, 1.65, -1.9)
-		cam.look_at(I + Vector3(0.2, 1.25, 1.5))
+		cam.global_position = inner.position + Vector3(0.35 + 0.1 * f, 1.95, -1.75)
+		cam.look_at(inner.position + Vector3(-0.75, 1.75, 1.3))
 		cam.fov = 74
 	else:
-		var a: Avatar = avatars[who]
-		a.position = spot
-		a.target_pos = spot
-		a.target_yaw = atan2(-(eye.x - spot.x), -(eye.z - spot.z)) + (0.45 if shot % 2 else -0.45)
-		a.rotation.y = a.target_yaw
-		cam.global_position = I + eye + Vector3(0.05 * sin(_t * 0.7), 0.01 * sin(_t * 1.9), 0)
-		cam.look_at(I + spot + Vector3(0, 1.60, 0))
-		cam.fov = 48 - 4 * f
+		face_cam(who, 0.10 if shot % 2 else 0.0, 46 - 4 * f)
+
+
+## Close on one of the crew, at work in their own place.
+func face_cam(who: String, side: float, fov: float) -> void:
+	close_on = who
+	var a: Avatar = avatars[who]
+	var at: Vector3 = inner.to_local(a.head.global_position) + Vector3(0, 0.12, 0)
+	var eye: Vector3 = FACE[who] + Vector3(side, side * 0.3, 0)
+	if who == "fog":
+		a.target_yaw = -0.1
+		a.target_pos = STAND.fog
+		a.hands = [Vector3(-0.02, 1.36, 0.80), Vector3(0.09, 1.70, 0.79)]
+	a.look_yaw = clampf(angle_difference(a.rotation.y, atan2(-(eye.x - at.x), -(eye.z - at.z))) * 0.92, -1.15, 1.15)
+	cam.global_position = inner.position + eye + Vector3(0.03 * sin(_t * 0.7), 0.01 * sin(_t * 1.9), 0)
+	cam.look_at(inner.position + at)
+	cam.fov = fov
 
 var _last_face := "cap"
 

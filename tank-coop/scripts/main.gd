@@ -375,7 +375,7 @@ func _credits() -> void:
 	var b := _fresh("credits")
 	_label(b, "FORNALHA", 80, AMBER, _stencil)
 	_label(b, "Fim da campanha.", 38, Color(0.95, 0.9, 0.8))
-	_label(b, "Vozes sintetizadas com Piper (vozes Faber, Cadu, Jeff e Tugão, CC0) e Kokoro (Apache 2.0). Fontes VT323 e Black Ops One (OFL). Feito em Godot.", 25, Color(0.7, 0.62, 0.52))
+	_label(b, "Vozes sintetizadas com Supertonic 3 (Supertone, OpenRAIL-M). Fontes VT323 e Black Ops One (OFL). Feito em Godot.", 25, Color(0.7, 0.62, 0.52))
 	_button(b, "VOLTAR AO MENU", func(): _menu(), true)
 
 

@@ -34,7 +34,7 @@ static func env_inside() -> Environment:
 	env.background_color = Color.BLACK
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.66, 0.42, 0.28)
-	env.ambient_light_energy = 0.42
+	env.ambient_light_energy = 0.20
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.tonemap_mode = Environment.TONE_MAPPER_REINHARDT
 	env.fog_enabled = true
@@ -110,7 +110,7 @@ static func set_mode(cam: Camera3D, container: SubViewportContainer, inside: boo
 	cam.near = 0.03 if inside else 0.1
 	cam.far = 20.0 if inside else 260.0
 	var m: ShaderMaterial = container.material
-	m.set_shader_parameter("exposure", 2.7 if inside else 1.45)
+	m.set_shader_parameter("exposure", 1.35 if inside else 1.45)
 	m.set_shader_parameter("saturation", 0.66 if inside else 0.72)
 	m.set_shader_parameter("shadow_tint", Vector3(1.0, 0.86, 0.74) if inside else Vector3(0.94, 0.98, 1.06))
 	m.set_shader_parameter("vignette", 1.0 if inside else 0.8)

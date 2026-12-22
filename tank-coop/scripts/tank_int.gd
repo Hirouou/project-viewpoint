@@ -8,11 +8,19 @@ const LAYER := 2
 const BOUNDS := Rect2(-2.45, -3.0, 4.9, 6.2)
 const H := PI * 0.5
 
+## Who sits where, as in a real tank: the driver sunk in the nose, the gunner
+## higher beside the gun, the loader on his feet behind the breech, the captain
+## at the back with his head up in the cupola. "pos" is where the body goes.
+const LAMP := 0.42  # overall strength of the cabin lamps
+const GUN_Y := 0.22  # gunner's step
+const TOP_Y := 1.05  # captain's tower
 const SEATS := {
-	"driver": {"pos": Vector3(-1.45, 0, -2.0), "eye": Vector3(-1.45, 1.26, -2.12), "yaw": 0.0},
-	"gunner": {"pos": Vector3(1.45, 0, -0.95), "eye": Vector3(1.4, 1.3, -1.02), "yaw": 0.0},
-	"commander": {"pos": Vector3(-1.45, 0, 1.75), "eye": Vector3(-1.45, 1.66, 1.62), "yaw": 0.0},
+	"driver": {"pos": Vector3(-1.45, -0.155, -2.13), "eye": Vector3(-1.45, 1.26, -2.16), "yaw": 0.0},
+	"gunner": {"pos": Vector3(1.45, 0.105, -1.18), "eye": Vector3(1.4, 1.52, -1.08), "yaw": 0.0},
+	"commander": {"pos": Vector3(-1.45, 1.295, 1.52), "eye": Vector3(-1.45, 2.71, 1.62), "yaw": 0.0},
+	"loader": {"pos": Vector3(-0.15, 0, 1.42), "eye": Vector3(-0.15, 1.62, 1.35), "yaw": 0.0},
 }
+const CUPOLA := Vector3(-1.45, 2.6, 1.35)
 const LEAKS := [Vector3(0.2, 2.2, 2.0), Vector3(-0.75, 2.2, 0.2), Vector3(2.2, 2.0, -0.9), Vector3(-2.2, 1.95, -1.3), Vector3(1.7, 2.2, 1.1)]
 
 var ctl := {}  # name -> Node3D (has StaticBody3D child with meta "ctl")
@@ -25,6 +33,7 @@ var breech_door: Node3D
 var furnace_door: Node3D
 var peri_tube: Node3D
 var mg_trigger: Node3D
+var bow_in: Node3D
 var needles := {}  # name -> Node3D rotating around local Z
 var lamps := {}  # name -> MeshInstance3D
 var shells_ap: Array[Node3D] = []
@@ -49,6 +58,8 @@ var _t := 0.0
 var _k: Kit  # merged static machinery
 var _g: Kit  # merged static glowing bits
 var _font: Font
+var _root: Node3D  # where parts are being added; raised for the upper posts
+var gears := {}
 
 
 func _init() -> void:
@@ -56,11 +67,13 @@ func _init() -> void:
 	_font = load("res://fonts/VT323.ttf")
 	_k = Kit.new(11, Kit.T_RUST, 1.1)
 	_g = Kit.new(12)
+	_root = self
 	_build_shell()
 	_build_driver()
-	_build_gunner()
+	_raised(GUN_Y, _build_gunner)
 	_build_gun_and_rack()
-	_build_commander()
+	_build_tower()
+	_raised(TOP_Y, _build_commander)
 	_build_furnace()
 	_build_pipes_and_leaks()
 	_build_lights()
@@ -70,15 +83,15 @@ func _init() -> void:
 		Rect2(0.1, 1.95, 1.8, 1.6),  # boiler
 		Rect2(1.8, 2.05, 0.9, 1.2),  # coal bin
 		Rect2(0.1, -2.6, 0.8, 3.2),  # gun
-		Rect2(-2.2, 0.0, 1.5, 1.0),  # map table
+		Rect2(-2.25, 0.75, 1.6, 1.7),  # captain's tower
 		Rect2(2.2, -0.6, 0.5, 2.4),  # shell rack
 	]
 
 
 # --------------------------------------------------------------- helpers
 func _set_layer(n: Node) -> void:
-	if n is VisualInstance3D and not (n is Light3D):
-		n.layers = LAYER
+	if n is VisualInstance3D:
+		n.layers = LAYER  # lamps too: the camera skips lights outside its mask
 	for c in n.get_children():
 		_set_layer(c)
 
@@ -89,6 +102,23 @@ func _part(parent: Node3D, pos: Vector3, rot := Vector3.ZERO) -> Node3D:
 	n.position = pos
 	n.rotation = rot
 	return n
+
+
+## Build a whole post on its own floor height.
+func _raised(y: float, build: Callable) -> void:
+	var k := _k
+	var g := _g
+	_root = Node3D.new()
+	add_child(_root)
+	_root.position.y = y
+	_k = Kit.new(21, Kit.T_RUST, 1.1)
+	_g = Kit.new(22)
+	build.call()
+	_k.instance(_root, false, LAYER)
+	_g.instance(_root, true, LAYER)
+	_root = self
+	_k = k
+	_g = g
 
 
 func _mesh(parent: Node3D, k: Kit, glow := false) -> MeshInstance3D:
@@ -121,7 +151,7 @@ func _label(text: String, pos: Vector3, rot := Vector3.ZERO, size := 0.05, col :
 	l.shaded = false
 	l.double_sided = false
 	l.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
-	(parent if parent else self).add_child(l)
+	(parent if parent else _root).add_child(l)
 	l.position = pos
 	l.rotation = rot
 	return l
@@ -133,7 +163,7 @@ func _lamp(t: Transform3D, lname: String, col: Color, r := 0.03) -> void:
 	_k.tex = Kit.T_PLAIN
 	_k.ball(t * Kit.xf(Vector3(0, 0, 0.03)), Vector3.ONE * r * 0.95, col * 0.12, 8, 4)
 	var n := Node3D.new()
-	add_child(n)
+	_root.add_child(n)
 	n.transform = t
 	var on := Kit.new(1)
 	on.var_amt = 0.0
@@ -161,7 +191,7 @@ func _gauge(t: Transform3D, r: float, gname: String, red_from := 0.75) -> void:
 		var c := Color(0.95, 0.12, 0.05) if f >= red_from else Color(0.95, 0.60, 0.20)
 		_g.box(t * Kit.xf(Vector3(sin(a), cos(a), 0) * r * (0.84 if big else 0.88) + Vector3(0, 0, 0.022), Vector3(0, 0, -a)), Vector3(r * (0.05 if big else 0.025), r * (0.2 if big else 0.1), 0.001), c * (1.0 if big else 0.6))
 	var nd := Node3D.new()
-	add_child(nd)
+	_root.add_child(nd)
 	nd.transform = t * Kit.xf(Vector3(0, 0, 0.03))
 	var nk := Kit.new(4)
 	nk.extrude(Transform3D.IDENTITY, PackedVector2Array([Vector2(-r * 0.05, -r * 0.2), Vector2(r * 0.05, -r * 0.2), Vector2(0, r * 0.78)]), 0.004, Color(1.0, 0.78, 0.40))
@@ -174,7 +204,7 @@ static func gauge_angle(v: float) -> float:
 
 
 func _spin_gear(pos: Vector3, rot: Vector3, r: float, w: float, teeth: int, ratio: float, col: Color, spokes := 4) -> Node3D:
-	var n := _part(self, pos, rot)
+	var n := _part(_root, pos, rot)
 	var k := Kit.new(int(r * 1000), Kit.T_IRON, 1.6, 0.006)
 	k.gear(Transform3D.IDENTITY, r, w, teeth, col, spokes)
 	_mesh(n, k)
@@ -213,9 +243,11 @@ func _build_shell() -> void:
 	k.boxp(Vector3(0, 1.25, 3.65), Vector3(5.8, 2.6, 0.1), Kit.RUST_DARK)
 	k.boxp(Vector3(0, 0.45, -3.62), Vector3(5.8, 1.1, 0.1), Kit.RUST_DARK)
 	k.box(Kit.xf(Vector3(0, 1.78, -3.27), Vector3(0.42, 0, 0)), Vector3(5.8, 1.7, 0.1), Kit.RUST_DARK)
-	k.boxp(Vector3(-1.85, 2.6, 0), Vector3(2.2, 0.1, 7.4), Kit.RUST_DARK)
+	k.boxp(Vector3(-1.85, 2.6, -1.6), Vector3(2.2, 0.1, 4.2), Kit.RUST_DARK)
+	k.boxp(Vector3(-1.78, 2.6, 2.95), Vector3(2.34, 0.1, 1.5), Kit.RUST_DARK)
+	k.boxp(Vector3(-2.63, 2.6, 1.35), Vector3(0.64, 0.1, 1.7), Kit.RUST_DARK)
 	k.boxp(Vector3(2.35, 2.6, 0), Vector3(1.1, 0.1, 7.4), Kit.RUST_DARK)
-	k.boxp(Vector3(0.5, 2.6, 2.4), Vector3(2.7, 0.1, 2.6), Kit.RUST_DARK)
+	k.boxp(Vector3(0.62, 2.6, 2.4), Vector3(2.46, 0.1, 2.6), Kit.RUST_DARK)
 	k.boxp(Vector3(0.5, 2.6, -2.8), Vector3(2.7, 0.1, 1.8), Kit.RUST_DARK)
 	# I-beam frames
 	for z in [-2.55, -1.55, -0.55, 0.55, 1.75, 2.75]:
@@ -229,8 +261,9 @@ func _build_shell() -> void:
 			k.tex = Kit.T_RUST
 			k.extrude(Kit.xf(Vector3(s * 2.45, 2.45, z)), PackedVector2Array([Vector2(0, 0.1), Vector2(-s * 0.5, 0.1), Vector2(0, -0.45)]), 0.03, Kit.RUST * 1.05)
 		if absf(z + 0.5) > 1.2:
-			k.boxp(Vector3(0, 2.47, z), Vector3(5.2, 0.2, 0.035), Kit.RUST)
-			k.boxp(Vector3(0, 2.38, z), Vector3(5.2, 0.025, 0.13), Kit.RUST * 1.1)
+			var bx := 1.0 if z == 1.75 else 0.0  # stops short of the cupola
+			k.boxp(Vector3(bx, 2.47, z), Vector3(5.2 - bx * 2.0, 0.2, 0.035), Kit.RUST)
+			k.boxp(Vector3(bx, 2.38, z), Vector3(5.2 - bx * 2.0, 0.025, 0.13), Kit.RUST * 1.1)
 	# machinery between the frames
 	for a in [[-3.0, 0.85], [-2.05, 0.95], [-1.05, 0.95], [0.0, 1.05], [1.15, 1.15], [2.25, 0.95], [3.15, 0.75]]:
 		for s in [-1, 1]:
@@ -285,7 +318,7 @@ func _build_shell() -> void:
 # --------------------------------------------------------------- driver
 func _build_driver() -> void:
 	var k := _k
-	_seat(SEATS.driver.pos, 0.55)
+	_seat(Vector3(-1.45, 0, -2.13), 0.28)
 	# armoured glass: a hooded casting with a live view of the street
 	var vt := Kit.xf(Vector3(-1.45, 1.47, -3.2), Vector3(0.10, 0, 0))
 	k.tex = Kit.T_PAINT
@@ -363,7 +396,7 @@ func _build_driver() -> void:
 	_spin_gear(Vector3(-1.72, 2.2, -2.70), Vector3(0.2, 0, 0), 0.12, 0.05, 11, 1.15, Kit.STEEL)
 	for i in 5:
 		Parts.piston(k, Kit.xf(Vector3(-1.35 + i * 0.13, 2.16, -2.95), Vector3(0.3, 0, 0)), 0.34, 0.035)
-	var seat := _part(self, SEATS.driver.pos + Vector3(0, 0.6, 0.1))
+	var seat := _part(self, Vector3(-1.45, 0.6, -2.0))
 	_clickable(seat, "seat_driver", Vector3(0.7, 1.2, 0.7))
 
 
@@ -389,7 +422,7 @@ func _lever(pos: Vector3, cname: String) -> Node3D:
 
 # --------------------------------------------------------------- gunner
 func _wheel(pos: Vector3, rot: Vector3, r: float, cname: String) -> Node3D:
-	var piv := _part(self, pos, rot)
+	var piv := _part(_root, pos, rot)
 	var k := Kit.new(7, Kit.T_IRON, 1.8, 0.006)
 	k.torus(Transform3D.IDENTITY, r, r * 0.085, Kit.STEEL * 0.95, 22, 7)
 	for i in 5:
@@ -409,7 +442,13 @@ func _wheel(pos: Vector3, rot: Vector3, r: float, cname: String) -> Node3D:
 
 func _build_gunner() -> void:
 	var k := _k
-	_seat(SEATS.gunner.pos, 0.6)
+	_seat(Vector3(1.45, 0, -1.12), 0.32)
+	# checker-plate step that carries the seat
+	k.tex = Kit.T_IRON
+	k.boxp(Vector3(1.45, -0.02, -1.15), Vector3(1.15, 0.04, 1.35), Kit.IRON * 0.9)
+	k.tex = Kit.T_RUST
+	k.boxp(Vector3(1.45, -0.13, -0.49), Vector3(1.15, 0.18, 0.04), Kit.RUST)
+	_bow_gun_inside()
 	# sight: heavy tube with rubber eyepiece
 	k.tex = Kit.T_IRON
 	k.lathe(Kit.xf(Vector3(1.4, 1.36, -1.95), Vector3(-H, 0, 0)), [Vector2(0.05, 0.75), Vector2(0.075, 0.73), Vector2(0.075, 0.45), Vector2(0.10, 0.44), Vector2(0.10, 0.2), Vector2(0.07, 0.19), Vector2(0.07, -0.12), Vector2(0.09, -0.13), Vector2(0.09, -0.22)], 12, Kit.IRON * 0.9)
@@ -425,7 +464,7 @@ func _build_gunner() -> void:
 	em.set_shader_parameter("round_", 1.0)
 	eye.material_override = em
 	eye.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(eye)
+	_root.add_child(eye)
 	eye.position = Vector3(1.4, 1.36, -1.70)
 	k.tex = Kit.T_PAINT
 	k.boxp(Vector3(1.4, 1.52, -1.95), Vector3(0.14, 0.16, 0.2), Color(0.3, 0.26, 0.2))
@@ -440,12 +479,12 @@ func _build_gunner() -> void:
 	Parts.switches(k, _g, Kit.xf(Vector3(1.4, 0.62, -2.07)), 0.5, 0.26)
 	wheel_trav = _wheel(Vector3(1.02, 0.98, -1.72), Vector3(-0.12, 0.1, 0), 0.215, "wheel_trav")
 	wheel_elev = _wheel(Vector3(1.86, 1.02, -1.60), Vector3(-0.05, -0.65, 0), 0.18, "wheel_elev")
-	_spin_gear(Vector3(1.02, 0.98, -2.04), Vector3.ZERO, 0.2, 0.05, 20, 0.0, Kit.BRASS).name = "GearTrav"
-	_spin_gear(Vector3(1.30, 0.86, -2.04), Vector3.ZERO, 0.11, 0.05, 11, 0.0, Kit.STEEL).name = "GearTrav2"
-	_spin_gear(Vector3(1.72, 0.95, -2.04), Vector3.ZERO, 0.23, 0.05, 23, 0.0, Kit.RUST * 1.2).name = "GearElev"
-	var scope := _part(self, Vector3(1.4, 1.36, -1.75))
+	gears.GearTrav = _spin_gear(Vector3(1.02, 0.98, -2.04), Vector3.ZERO, 0.2, 0.05, 20, 0.0, Kit.BRASS)
+	gears.GearTrav2 = _spin_gear(Vector3(1.30, 0.86, -2.04), Vector3.ZERO, 0.11, 0.05, 11, 0.0, Kit.STEEL)
+	gears.GearElev = _spin_gear(Vector3(1.72, 0.95, -2.04), Vector3.ZERO, 0.23, 0.05, 23, 0.0, Kit.RUST * 1.2)
+	var scope := _part(_root, Vector3(1.4, 1.36, -1.75))
 	_clickable(scope, "scope", Vector3(0.3, 0.3, 0.4))
-	trigger = _part(self, Vector3(1.42, 0.86, -1.95))
+	trigger = _part(_root, Vector3(1.42, 0.86, -1.95))
 	var tk := Kit.new(9, Kit.T_PAINT, 2.0, 0.006)
 	tk.lathe(Kit.xf(Vector3(0, 0.0, 0.0), Vector3(0.7, 0, 0)), [Vector2(0.018, 0), Vector2(0.016, 0.18), Vector2(0.03, 0.19), Vector2(0.045, 0.23), Vector2(0.03, 0.265)], 9, Kit.RED * 1.1)
 	_mesh(trigger, tk)
@@ -460,7 +499,7 @@ func _build_gunner() -> void:
 	_label("PRONTO", Vector3(1.17, 1.72, -1.875), Vector3.ZERO, 0.035)
 	_label("ALVO", Vector3(1.4, 1.73, -1.845), Vector3.ZERO, 0.03)
 	_label("FOGO", Vector3(1.63, 1.72, -1.875), Vector3.ZERO, 0.035)
-	var seat := _part(self, SEATS.gunner.pos + Vector3(0, 0.6, 0.1))
+	var seat := _part(_root, Vector3(1.45, 0.6, -0.95))
 	_clickable(seat, "seat_gunner", Vector3(0.6, 1.2, 0.6))
 
 
@@ -514,7 +553,7 @@ func _build_gun_and_rack() -> void:
 		var a := -H - 0.75 + i * 0.094
 		k.box(Kit.xf(Vector3(x + 0.18, 1.55 + sin(a) * 0.72, -0.7 + cos(a) * 0.72), Vector3(-a, 0, 0)), Vector3(0.05, 0.05, 0.04), Kit.STEEL)
 		k.box(Kit.xf(Vector3(x + 0.18, 1.55 + sin(a) * 0.64, -0.7 + cos(a) * 0.64), Vector3(-a, 0, 0)), Vector3(0.05, 0.07, 0.12), Kit.IRON)
-	_spin_gear(Vector3(x + 0.18, 0.76, -0.7), Vector3(0, H, 0), 0.085, 0.07, 10, 0.0, Kit.BRASS, 0).name = "GearElev2"
+	gears.GearElev2 = _spin_gear(Vector3(x + 0.18, 0.76, -0.7), Vector3(0, H, 0), 0.085, 0.07, 10, 0.0, Kit.BRASS, 0)
 	# recoil guard rails, padded
 	k.tex = Kit.T_PAINT
 	for s in [-1, 1]:
@@ -569,12 +608,11 @@ func _rack_slot(n: Node3D, he: bool) -> void:
 # --------------------------------------------------------------- commander
 func _build_commander() -> void:
 	var k := _k
-	_seat(SEATS.commander.pos, 0.95)
+	_seat(Vector3(-1.45, 0.28, 1.52), 0.40)
 	k.tex = Kit.T_IRON
-	k.torus(Kit.xf(SEATS.commander.pos + Vector3(0, 0.32, 0), Vector3(H, 0, 0)), 0.3, 0.018, Kit.IRON, 14, 5)
 	# periscope
-	k.lathe(Kit.xf(Vector3(-1.45, 2.3, 1.1)), [Vector2(0.11, -0.12), Vector2(0.11, 0.1), Vector2(0.17, 0.12), Vector2(0.17, 0.3)], 12, Kit.IRON)
-	peri_tube = _part(self, Vector3(-1.45, 1.98, 1.1))
+	k.lathe(Kit.xf(Vector3(-1.45, 2.2, 1.02)), [Vector2(0.11, -0.12), Vector2(0.11, 0.1), Vector2(0.17, 0.12), Vector2(0.17, 0.3)], 12, Kit.IRON)
+	peri_tube = _part(_root, Vector3(-1.45, 1.88, 1.02))
 	var pk := Kit.new(52, Kit.T_IRON, 1.6)
 	pk.lathe(Kit.xf(Vector3(0, 0.12, 0)), [Vector2(0.09, -0.1), Vector2(0.075, 0.25)], 12, Kit.STEEL * 0.9)
 	pk.tex = Kit.T_PAINT
@@ -608,7 +646,7 @@ func _build_commander() -> void:
 	_clickable(mg_trigger, "mg_trigger", Vector3(0.14, 0.24, 0.16), Vector3(0, -0.05, 0))
 	var belt := _part(peri_tube, Vector3(-0.42, -0.12, -0.06))
 	_clickable(belt, "mg_belt", Vector3(0.22, 0.26, 0.26))
-	_gauge(Kit.xf(Vector3(-1.12, 1.86, 1.12)), 0.05, "mg_heat", 0.7)
+	_gauge(Kit.xf(Vector3(-1.10, 1.80, 0.98)), 0.05, "mg_heat", 0.7)
 	# plotting table
 	var tt := Kit.xf(Vector3(-1.45, 0.98, 0.52), Vector3(0.42, 0, 0))
 	k.tex = Kit.T_WOOD
@@ -618,7 +656,10 @@ func _build_commander() -> void:
 		k.box(tt * Kit.xf(Vector3(s * 0.7, 0.03, 0)), Vector3(0.035, 0.06, 0.98), Kit.BRASS * 0.8)
 		k.box(tt * Kit.xf(Vector3(0, 0.03, s * 0.48)), Vector3(1.42, 0.06, 0.035), Kit.BRASS * 0.8)
 	k.tex = Kit.T_IRON
-	k.lathe(Kit.xf(Vector3(-1.45, 0, 0.52)), [Vector2(0.25, 0), Vector2(0.22, 0.05), Vector2(0.06, 0.1), Vector2(0.06, 0.95)], 10, Kit.IRON)
+	for s in [-1, 1]:
+		# the map table swings from the roof and rests on the tower
+		k.rod(Vector3(-1.45 + s * 0.66, 1.17, 0.12), Vector3(-1.45 + s * 0.66, 1.5, 0.12), 0.018, Kit.STEEL)
+		k.rod(Vector3(-1.45 + s * 0.6, 0.80, 0.85), Vector3(-1.45 + s * 0.6, 0.22, 0.95), 0.022, Kit.IRON)
 	# brass dividers and pencil on the map
 	k.tex = Kit.T_BRASS
 	k.box(tt * Kit.xf(Vector3(0.42, 0.035, 0.2), Vector3(0, 0.5, 0)), Vector3(0.01, 0.01, 0.2), Kit.BRASS)
@@ -626,12 +667,12 @@ func _build_commander() -> void:
 	k.tex = Kit.T_PAINT
 	k.box(tt * Kit.xf(Vector3(-0.45, 0.036, 0.25), Vector3(0, 1.1, 0)), Vector3(0.012, 0.012, 0.17), Kit.RED)
 	# order telegraph
-	var st := Kit.xf(Vector3(-2.44, 1.36, 1.15), Vector3(0, H, 0))
+	var st := Kit.xf(Vector3(-2.44, 1.04, 1.15), Vector3(0, H, 0))
 	k.tex = Kit.T_PAINT
 	k.box(st * Kit.xf(Vector3(0, 0, -0.1)), Vector3(0.82, 0.62, 0.22), Color(0.27, 0.23, 0.18))
 	Parts.bolts(k, st * Kit.xf(Vector3(0, 0, 0.01)), 0.82, 0.62, 0.016)
-	Parts.greeble(k, _g, Kit.xf(Vector3(-2.7, 2.0, 1.15), Vector3(0, H, 0)), 1.0, 0.5)
-	Parts.greeble(k, _g, Kit.xf(Vector3(-2.7, 0.65, 1.15), Vector3(0, H, 0)), 1.0, 0.7)
+	Parts.greeble(k, _g, Kit.xf(Vector3(-2.7, 0.45, 1.15), Vector3(0, H, 0)), 1.0, 0.5)
+	Parts.greeble(k, _g, Kit.xf(Vector3(-2.7, -0.4, 1.15), Vector3(0, H, 0)), 1.0, 0.9)
 	var names := ["sig_fwd", "sig_stop", "sig_left", "sig_right", "sig_fire"]
 	var labels := ["AVANÇAR", "PARAR", "ESQ", "DIR", "FOGO"]
 	var cols := [Color(0.24, 0.42, 0.18), Color(0.6, 0.12, 0.07), Color(0.62, 0.42, 0.12), Color(0.62, 0.42, 0.12), Color(0.75, 0.1, 0.05)]
@@ -639,7 +680,7 @@ func _build_commander() -> void:
 		var p := Vector3([-0.25, 0.0, -0.25, 0.0, 0.26][i], [0.13, 0.13, -0.13, -0.13, 0.0][i], 0.01)
 		var big: float = 1.5 if i == 4 else 1.0
 		var b := Node3D.new()
-		add_child(b)
+		_root.add_child(b)
 		b.transform = st * Kit.xf(p)
 		k.tex = Kit.T_BRASS
 		k.lathe(b.transform * Kit.xf(Vector3.ZERO, Vector3(H, 0, 0)), [Vector2(0.068 * big, 0), Vector2(0.068 * big, 0.015), Vector2(0.052 * big, 0.02)], 12, Kit.BRASS)
@@ -652,7 +693,7 @@ func _build_commander() -> void:
 	map_viewport = SubViewport.new()
 	map_viewport.size = Vector2i(384, 288)
 	map_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	add_child(map_viewport)
+	_root.add_child(map_viewport)
 	map_draw = preload("res://scripts/map_draw.gd").new()
 	map_draw.size = Vector2(384, 288)
 	map_viewport.add_child(map_draw)
@@ -664,11 +705,89 @@ func _build_commander() -> void:
 	mm.shader = load("res://shaders/paper.gdshader")
 	mm.set_shader_parameter("page", map_viewport.get_texture())
 	quad.material_override = mm
-	add_child(quad)
+	_root.add_child(quad)
 	quad.transform = tt * Kit.xf(Vector3(0, 0.028, 0), Vector3(-H, 0, 0))
-	_clickable(_part(self, tt.origin), "map", Vector3(1.3, 0.3, 0.9))
-	var seat := _part(self, SEATS.commander.pos + Vector3(0, 1.0, 0.1))
+	_clickable(_part(_root, tt.origin), "map", Vector3(1.3, 0.3, 0.9))
+	var seat := _part(_root, Vector3(-1.45, 1.0, 1.7))
 	_clickable(seat, "seat_commander", Vector3(0.7, 1.0, 0.7))
+
+
+## The captain's tower: a plated locker with rungs, and the cupola above it.
+func _build_tower() -> void:
+	var k := _k
+	k.tex = Kit.T_RUST
+	k.boxp(Vector3(-1.45, 0.64, 1.62), Vector3(1.5, 1.28, 1.5), Kit.RUST_DARK * 1.1)
+	k.tex = Kit.T_IRON
+	k.boxp(Vector3(-1.45, 1.30, 1.62), Vector3(1.6, 0.05, 1.6), Kit.IRON)
+	Parts.bolts(k, Kit.xf(Vector3(-0.70, 0.64, 1.62), Vector3(0, H, 0)), 1.5, 1.24, 0.016)
+	Parts.greeble(k, _g, Kit.xf(Vector3(-0.72, 0.62, 1.95), Vector3(0, H, 0)), 0.75, 1.0)
+	Parts.greeble(k, _g, Kit.xf(Vector3(-1.45, 0.62, 0.89), Vector3(0, PI, 0)), 1.3, 1.0)
+	for i in 4:
+		var y := 0.28 + i * 0.29
+		k.bent_pipe([Vector3(-0.70, y, 1.02), Vector3(-0.59, y, 1.02), Vector3(-0.59, y, 1.40), Vector3(-0.70, y, 1.40)], 0.016, Kit.STEEL)
+	k.bent_pipe([Vector3(-0.68, 1.3, 1.0), Vector3(-0.68, 1.95, 1.0), Vector3(-0.68, 1.95, 1.5), Vector3(-0.68, 1.3, 1.5)], 0.02, Color(0.5, 0.4, 0.14))
+	# cupola drum: plates between vision blocks, looking out all round
+	var c := CUPOLA
+	k.tex = Kit.T_IRON
+	k.torus(Kit.xf(c, Vector3(H, 0, 0)), 0.86, 0.055, Kit.IRON, 24, 6)
+	k.lathe(Kit.xf(c), [Vector2(0.86, 0.02), Vector2(1.28, 0.02), Vector2(1.28, 0.06), Vector2(0.86, 0.06)], 20, Kit.RUST_DARK, false)
+	for i in 14:
+		var a := TAU * i / 14
+		var d := Vector3(sin(a), 0, -cos(a))
+		var t := Kit.xf(c + d * 0.86, Vector3(0, -a, 0))
+		var window := i in [0, 2, 3, 11, 12, 5, 9]
+		k.tex = Kit.T_RUST
+		if window:
+			k.box(t * Kit.xf(Vector3(0, 0.12, 0)), Vector3(0.40, 0.18, 0.06), Kit.RUST)
+			k.box(t * Kit.xf(Vector3(0, 0.70, 0)), Vector3(0.40, 0.66, 0.06), Kit.RUST)
+			k.tex = Kit.T_PAINT
+			for s in [-1, 1]:
+				k.box(t * Kit.xf(Vector3(s * 0.16, 0.29, 0.03)), Vector3(0.07, 0.20, 0.14), Color(0.33, 0.29, 0.24))
+			for y in [0.205, 0.375]:
+				k.box(t * Kit.xf(Vector3(0, y, 0.03)), Vector3(0.38, 0.045, 0.15), Color(0.33, 0.29, 0.24))
+			var q := QuadMesh.new()
+			q.size = Vector2(0.25, 0.13)
+			var gm := ShaderMaterial.new()
+			gm.shader = load("res://shaders/glass.gdshader")
+			gm.set_shader_parameter("view", visor_view.get_texture())
+			var pane := MeshInstance3D.new()
+			pane.mesh = q
+			pane.material_override = gm
+			pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(pane)
+			pane.transform = t * Kit.xf(Vector3(0, 0.29, 0.04))
+		else:
+			k.box(t * Kit.xf(Vector3(0, 0.52, 0)), Vector3(0.40, 1.02, 0.06), Kit.RUST_DARK * 1.2)
+			Parts.greeble(k, _g, t * Kit.xf(Vector3(0, 0.45, 0.04)), 0.30, 0.6, 3)
+	k.tex = Kit.T_IRON
+	k.lathe(Kit.xf(c + Vector3(0, 1.0, 0)), [Vector2(0.02, 0.10), Vector2(0.5, 0.08), Vector2(0.9, 0.0), Vector2(0.9, 0.05), Vector2(0.5, 0.13), Vector2(0.02, 0.15)], 16, Kit.RUST_DARK, false)
+	k.torus(Kit.xf(c + Vector3(0, 0.96, 0.2), Vector3(H, 0, 0)), 0.36, 0.03, Kit.IRON, 16, 5)
+	k.bent_pipe([c + Vector3(-0.12, 0.98, 0.42), c + Vector3(-0.12, 0.84, 0.42), c + Vector3(0.12, 0.84, 0.42), c + Vector3(0.12, 0.98, 0.42)], 0.014, Kit.BRASS)
+
+
+## The gunner's second weapon: the bow machine gun low in the front plate.
+func _bow_gun_inside() -> void:
+	var k := _k
+	k.tex = Kit.T_IRON
+	k.ball(Kit.xf(Vector3(2.02, 1.32, -2.42)), Vector3.ONE * 0.2, Kit.IRON, 12, 8)
+	k.torus(Kit.xf(Vector3(2.02, 1.32, -2.38)), 0.22, 0.035, Kit.RUST, 16, 6)
+	bow_in = _part(_root, Vector3(2.02, 1.32, -2.42))
+	var b := Kit.new(41, Kit.T_IRON, 2.0, 0.006)
+	b.boxp(Vector3(0, 0, 0.34), Vector3(0.11, 0.14, 0.46), Kit.IRON * 1.1)
+	b.boxp(Vector3(0, 0.085, 0.32), Vector3(0.095, 0.03, 0.34), Kit.STEEL * 0.8)
+	b.pipe([Vector3(0, 0, 0.1), Vector3(0, 0, -0.1)], 0.04, Kit.STEEL, 8)
+	b.tex = Kit.T_WOOD
+	b.boxp(Vector3(0, -0.11, 0.56), Vector3(0.05, 0.16, 0.06), Kit.WOOD, Vector3(-0.3, 0, 0))
+	b.tex = Kit.T_PAINT
+	b.boxp(Vector3(0.17, -0.08, 0.30), Vector3(0.18, 0.22, 0.26), Kit.OLIVE)
+	b.boxp(Vector3(0, -0.075, 0.49), Vector3(0.02, 0.05, 0.02), Kit.RED)
+	b.tex = Kit.T_BRASS
+	for i in 6:
+		b.lathe(Kit.xf(Vector3(0.14 - i * 0.02, 0.05 + 0.03 * sin(i * 0.6), 0.28), Vector3(-H, 0, 0)), [Vector2(0.009, -0.04), Vector2(0.009, 0.025), Vector2(0.002, 0.05)], 6, Kit.BRASS)
+	_mesh(bow_in, b)
+	_clickable(bow_in, "bow_mg", Vector3(0.4, 0.4, 0.6), Vector3(0.05, 0, 0.35))
+	_label("METRALHADORA", Vector3(1.98, 1.60, -2.12), Vector3(0, -0.25, 0), 0.035)
+	_gauge(Kit.xf(Vector3(1.72, 1.50, -2.12)), 0.05, "bow_heat", 0.7)
 
 
 # --------------------------------------------------------------- furnace
@@ -871,21 +990,22 @@ func _build_lights() -> void:
 	var lamp := _cage_lamp(Vector3(-0.35, 2.42, 0.45), Color(1.0, 0.80, 0.48), 0.05, 0.32)
 	swingers.append(lamp)
 	bulb = _light(Vector3(0, -0.52, 0), Color(1.0, 0.64, 0.36), 5.0, 6.5, lamp)
-	bulb.shadow_enabled = true
+	# phones do without: each one redraws the whole cabin
+	bulb.shadow_enabled = not OS.has_feature("mobile")
 	bulb.shadow_bias = 0.03
 	fire_light = _light(Vector3(1.0, 0.85, 1.55), Color(1.0, 0.46, 0.16), 7.0, 6.5)
-	fire_light.shadow_enabled = true
+	fire_light.shadow_enabled = bulb.shadow_enabled
 	fire_light.shadow_bias = 0.03
 	Kit.halo(self, Vector3(1.0, 0.62, 1.85), 1.3, Color(1.0, 0.42, 0.12, 0.30), LAYER)
 	_cage_lamp(Vector3(0.05, 2.4, -2.2), Color(0.85, 0.06, 0.03), 0.05)
 	alarm_light = _light(Vector3(0.05, 2.1, -2.2), Color(1.0, 0.03, 0.01), 0.35, 5.0)
 	# practical lamps for each post
 	_cage_lamp(Vector3(-2.05, 2.02, -2.45), Color(1.0, 0.66, 0.30), 0.035, 0.05)
-	_light(Vector3(-2.0, 1.85, -2.35), Color(1.0, 0.60, 0.32), 5.0, 3.2)
+	_light(Vector3(-2.0, 1.85, -2.35), Color(1.0, 0.62, 0.34), 2.4, 3.2)
 	_cage_lamp(Vector3(1.95, 2.05, -1.55), Color(1.0, 0.66, 0.30), 0.035, 0.05)
-	_light(Vector3(1.85, 1.85, -1.4), Color(1.0, 0.60, 0.32), 5.0, 3.2)
-	_cage_lamp(Vector3(-1.0, 2.0, 0.55), Color(1.0, 0.72, 0.36), 0.035, 0.12)
-	_light(Vector3(-1.1, 1.72, 0.6), Color(1.0, 0.66, 0.38), 3.6, 2.6)
+	_light(Vector3(1.85, 1.85, -1.4), Color(1.0, 0.62, 0.34), 2.4, 3.2)
+	_cage_lamp(Vector3(-0.98, 3.34, 1.0), Color(1.0, 0.72, 0.36), 0.035, 0.08)
+	_light(Vector3(-1.02, 3.05, 0.92), Color(1.0, 0.66, 0.38), 3.6, 2.8)
 	visor_light = _light(Vector3(-1.45, 1.42, -2.75), Color(0.50, 0.62, 0.78), 2.2, 2.0)
 
 
@@ -894,11 +1014,12 @@ func _light(pos: Vector3, col: Color, energy: float, rng_: float, parent: Node3D
 	(parent if parent else self).add_child(l)
 	l.position = pos
 	l.light_color = col
-	l.light_energy = energy
+	l.light_energy = energy * LAMP
 	l.omni_range = rng_
 	l.omni_attenuation = 1.5
 	l.light_specular = 0.8
 	l.light_cull_mask = 1 << (LAYER - 1)
+	l.layers = LAYER
 	return l
 
 
@@ -914,17 +1035,17 @@ func animate(delta: float, drive: float, trav: float, elev: float, pressure: flo
 			s[0].rotate_object_local(Vector3(0, 0, 1), s[1] * (0.35 + absf(drive) * 3.0) * delta)
 	wheel_trav.rotation.z = trav
 	wheel_elev.rotation.z = elev
-	get_node("GearTrav").rotation.z = trav
-	get_node("GearTrav2").rotation.z = -trav * 20.0 / 11.0
-	get_node("GearElev").rotation.z = elev * 0.5
-	get_node("GearElev2").rotation.z = elev
+	gears.GearTrav.rotation.z = trav
+	gears.GearTrav2.rotation.z = -trav * 20.0 / 11.0
+	gears.GearElev.rotation.z = elev * 0.5
+	gears.GearElev2.rotation.z = elev
 	var fl := 0.82 + 0.13 * sin(_t * 11.3) * sin(_t * 7.1) + 0.09 * sin(_t * 23.7)
-	fire_light.light_energy = 7.0 * fl * lerpf(0.45, 1.15, pressure)
-	bulb.light_energy = 5.0 * (0.94 + 0.06 * sin(_t * 31.0)) * (0.35 if fmod(_t, 7.3) < 0.07 else 1.0)
+	fire_light.light_energy = 7.0 * LAMP * fl * lerpf(0.45, 1.15, pressure)
+	bulb.light_energy = 5.0 * LAMP * (0.94 + 0.06 * sin(_t * 31.0)) * (0.35 if fmod(_t, 7.3) < 0.07 else 1.0)
 	for l in swingers:
 		l.rotation.z = sin(_t * 2.1) * (0.03 + sway)
 		l.rotation.x = cos(_t * 1.7) * (0.02 + sway * 0.7)
-	alarm_light.light_energy = (0.5 + 2.6 * maxf(sin(_t * 5.0), 0.0)) if alarm else 0.35
+	alarm_light.light_energy = LAMP * ((0.6 + 4.0 * maxf(sin(_t * 5.0), 0.0)) if alarm else 0.35)
 
 
 ## Push a point (local xz) out of walls and furniture.

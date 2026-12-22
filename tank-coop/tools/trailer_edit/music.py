@@ -202,7 +202,7 @@ def hush(a,b,f=.03):  # hard silences
     g=np.ones(N); i,j=int(a*SR),int(b*SR); k=int(f*SR); g[i:j]=0; g[i-k:i]=np.linspace(1,0,k); return g[:,None]
 g=hush(47.15,47.98)*hush(86.45,86.98,.25)
 mus*=(1-.45*e)[:,None]*g; fx*=(1-.38*e)[:,None]*g
-m=mus*.80+fx*.85+vo*1.35
+m=mus*.80+fx*.85+vo*1.65
 m=np.stack([filt(m[:,c],28,'high') for c in(0,1)],1)
 # glue: slow compressor then soft clip
 l=np.sqrt(np.convolve((m**2).mean(1),np.ones(8820)/8820,'same'))+1e-4
@@ -213,4 +213,4 @@ w=wave.open(S+'mix.wav','wb'); w.setnchannels(2); w.setsampwidth(2); w.setframer
 r=lambda a,b:round(20*np.log10(np.sqrt((m[int(a*SR):int(b*SR)]**2).mean())+1e-6),1)
 print('peak',round(np.abs(m).max(),2)); print({f'{a}-{b}':r(a,b) for a,b in((0,3),(3,12),(12,22),(24,31),(33,41),(41,47),(47.2,47.9),(48,60),(62,67),(67,78),(78,84),(84,86),(87,93),(93,100))})
 i=lambda b,t,d:round(20*np.log10(np.sqrt((b[int(t*SR):int((t+d)*SR)]**2).mean())+1e-6),1)
-print('voice vs rest dB',{k:round(i(vo*1.35,t,1)-i(mus*.8+fx*.85,t,1),1) for t,k,_ in V})
+print('voice vs rest dB',{k:round(i(vo*1.65,t,1)-i(mus*.8+fx*.85,t,1),1) for t,k,_ in V})

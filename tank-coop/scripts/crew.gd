@@ -13,6 +13,7 @@ var _load_t := 0.0
 var _coal_t := 0.0
 var _leak_t := 0.0
 var _belt_t := 0.0
+var _bow_belt_t := 0.0
 var _aim_t := 0.0
 var _wob := 0.0
 var _scan := 0.0
@@ -98,6 +99,12 @@ func _drive(dt: float) -> void:
 
 
 func _gun(dt: float) -> void:
+	g.bow_hold = false
+	if g.combat.bow_ammo <= 0:
+		_bow_belt_t += dt
+		if _bow_belt_t > 6.0:
+			_bow_belt_t = 0.0
+			g.combat.load_bow()
 	var o: Vector3 = g.ext.gun.global_position
 	var best := {}
 	var bs := INF
@@ -138,6 +145,9 @@ func _gun(dt: float) -> void:
 	var pitch = atan2(v.y + drop, flat) - g.gun_pitch
 	g.in_trav = clampf(yaw * 5.0, -0.8, 0.8)
 	g.in_elev = clampf(pitch * 7.0, -0.8, 0.8)
+	# close in, the bow gun works while the cannon is being fed
+	if best.type == Combat.CREATURE and absf(yaw) < 0.07 and bs < 46.0 and g.bow_ok:
+		g.bow_hold = g.combat.bow_heat < 0.75 and fmod(_wob, 1.7) < 0.9
 	if absf(yaw) < 0.02 and absf(pitch) < 0.02 and g.breech > 0:
 		_aim_t += dt
 		if _aim_t > 0.7:

@@ -19,6 +19,9 @@ var target_pos := Vector3.ZERO
 var target_yaw := 0.0
 var target_pitch := 0.0
 var seated := false
+var hands := [Vector3.INF, Vector3.INF]  # what each hand is on, in the parent's space
+var look_yaw := 0.0  # head turned from the body
+var _grip := [Vector3.INF, Vector3.INF]
 
 
 func setup(hat: Color, pname: String, seed_: int) -> void:
@@ -264,6 +267,7 @@ func update_anim(delta: float) -> void:
 	var prev := position
 	position = position.lerp(target_pos, 1.0 - exp(-12.0 * delta))
 	rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-12.0 * delta))
+	head.rotation.y = lerp_angle(head.rotation.y, look_yaw, 1.0 - exp(-7.0 * delta))
 	head.rotation.x = lerp_angle(head.rotation.x, clampf(target_pitch, -0.6, 0.6), 1.0 - exp(-10.0 * delta))
 	_blink -= delta
 	if _blink < -0.13:
@@ -278,8 +282,9 @@ func update_anim(delta: float) -> void:
 		knees[1].rotation.x = -1.35
 		body.position.y = -0.24
 		for i in 2:
-			arms[i].rotation.x = 0.55
-			elbows[i].rotation.x = 0.75
+			arms[i].rotation = Vector3(0.55, 0, 0)
+			elbows[i].rotation = Vector3(0.75, 0, 0)
+		_reach(delta)
 		return
 	body.position.y = 0.0
 	if spd > 0.2:
@@ -292,7 +297,34 @@ func update_anim(delta: float) -> void:
 	knees[0].rotation.x = -maxf(-sw, 0.0) * 1.1 - 0.05
 	knees[1].rotation.x = -maxf(sw, 0.0) * 1.1 - 0.05
 	var carrying := held.get_child_count() > 0
-	arms[0].rotation.x = 1.2 if carrying else -sw * 0.8
-	arms[1].rotation.x = 1.2 if carrying else sw * 0.8
-	elbows[0].rotation.x = 0.35
-	elbows[1].rotation.x = 0.35
+	arms[0].rotation = Vector3(1.2 if carrying else -sw * 0.8, 0, 0)
+	arms[1].rotation = Vector3(1.2 if carrying else sw * 0.8, 0, 0)
+	elbows[0].rotation = Vector3(0.35, 0, 0)
+	elbows[1].rotation = Vector3(0.35, 0, 0)
+	_reach(delta)
+
+
+## Two-bone reach: put the gloves on the controls.
+func _reach(delta: float) -> void:
+	for i in 2:
+		if hands[i] == Vector3.INF:
+			_grip[i] = Vector3.INF
+			continue
+		_grip[i] = hands[i] if _grip[i] == Vector3.INF else _grip[i].lerp(hands[i], 1.0 - exp(-11.0 * delta))
+		var s := -1.0 if i == 0 else 1.0
+		var from := arms[i].position
+		var upper := elbows[i].position
+		var fore := Vector3(-s * 0.012, -0.385, -0.04)
+		var to: Vector3 = (transform * body.transform).affine_inverse() * _grip[i] - from
+		var a := upper.length()
+		var b := fore.length()
+		var d := clampf(to.length(), b - a + 0.03, a + b - 0.004)
+		var dir := to.normalized()
+		var pole := Vector3(s * 0.55, -1.0, 0.35)
+		pole = (pole - dir * pole.dot(dir)).normalized()
+		var x := (a * a - b * b + d * d) / (2.0 * d)
+		var e := dir * x + pole * sqrt(maxf(a * a - x * x, 0.0))
+		var ab := Basis(Quaternion(upper.normalized(), e.normalized()))
+		var fb := Basis(Quaternion(fore.normalized(), (dir * d - e).normalized()))
+		arms[i].basis = ab
+		elbows[i].basis = ab.inverse() * fb

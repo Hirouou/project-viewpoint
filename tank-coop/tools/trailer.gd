@@ -15,7 +15,7 @@ const SHOTS := {
 	"mgside": [2.0, 1.0, "night"], "mgpov": [2.0, 1.5, "dusk"], "load": [1.0, 0.5, "dusk"], "cannon": [1.5, 1.0, "dusk"], "gunheap": [1.5, 1.0, "dusk"],
 	"cling": [1.5, 1.0, "night"], "hit": [1.5, 0.5, "dusk"], "pack": [1.0, 1.0, "red"],
 	"giant": [5.0, 1.5, "red"], "aim": [2.0, 1.0, "red"], "struck": [2.0, 0.5, "red"], "faces": [2.0, 0.5, "red"], "beam": [2.0, 0.6, "red"], "burn": [1.5, 0.5, "red"], "again": [1.5, 0.5, "red"],
-	"charge": [1.0, 1.0, "red"], "tracers": [1.0, 1.0, "night"], "levers": [1.0, 0.5, "red"], "three": [1.5, 1.0, "red"], "broadside": [1.0, 0.6, "red"], "scream": [0.5, 0.5, "red"], "last": [2.5, 1.0, "red"],
+	"charge": [1.0, 1.0, "red"], "tracers": [1.0, 1.0, "night"], "bow": [1.0, 1.0, "night"], "levers": [1.0, 0.5, "red"], "three": [1.5, 1.0, "red"], "broadside": [1.0, 0.6, "red"], "scream": [0.5, 0.5, "red"], "last": [2.5, 1.0, "red"],
 }
 
 var out := ""
@@ -180,6 +180,7 @@ class Reel extends Game:
 		fill = OmniLight3D.new()
 		inner.add_child(fill)
 		fill.light_cull_mask = 2
+		fill.layers = 2
 		fill.omni_range = 3.5
 		Sfx.process_mode = Node.PROCESS_MODE_DISABLED
 
@@ -255,7 +256,7 @@ class Reel extends Game:
 		cam.look_at(to)
 		cam.fov = fov
 		if inside:
-			view[0].material.set_shader_parameter("exposure", 3.3)
+			view[0].material.set_shader_parameter("exposure", 1.9)
 		var j := Vector3(sin(_t * 41.0), cos(_t * 33.0), 0.5 * sin(_t * 27.0)) * shake * 0.028
 		# a hand on the camera
 		cam.rotation += j + Vector3(sin(_t * 1.7), sin(_t * 1.3 + 1.0), 0) * 0.0035
@@ -317,40 +318,45 @@ class Reel extends Game:
 				b = e.pos + Vector3(0, 0.95, 0)
 		return b
 
-	## Seats, faces and lamps for the inside shots.
-	func talker(p: String, spot: Vector3, from: Vector3, fov: float, turn := 0.0) -> void:
-		for q in POSTS:
-			avatars[q].visible = q == p
-		var a: Avatar = avatars[p]
-		a.seated = false
-		a.position = spot
-		a.target_pos = spot
-		a.target_yaw = atan2(-(from.x - spot.x), -(from.z - spot.z)) + turn
-		a.rotation.y = a.target_yaw
-		fill.position = from + Vector3(-0.25, 0.15, 0.1)
-		fill.light_color = Color(1.0, 0.72, 0.48)
-		fill.light_energy = 8.0 if p == "cap" else 1.6
-		look(inner.position + from, inner.position + spot + Vector3(0, 1.58, 0), fov, true)
+	var _open := false
 
-	## All four of them, shoulder to shoulder behind the gun.
-	func huddle(t: float) -> void:
-		var spots := {"mot": Vector3(-1.30, 0, 1.62), "cap": Vector3(-0.72, 0, 1.36), "fog": Vector3(-0.18, 0, 1.70), "ati": Vector3(0.34, 0, 1.30)}
-		var turn := {"mot": -0.45, "cap": -0.15, "fog": 0.05, "ati": 0.30}
+	## The hull cut open lengthways: everybody in their own place.
+	func section(t: float, side: float, x0: float, x1: float, fov: float) -> void:
+		var I := inner.position
+		# two of the cabin's own lamps, moved to the camera's side of the cut
+		for q in [[fill, Vector3(side * 2.2, 2.0, -1.0), 2.4], [inner.visor_light, Vector3(side * 2.2, 2.35, 0.55), 2.0]]:
+			q[0].position = q[1]
+			q[0].light_color = Color(1.0, 0.80, 0.58)
+			q[0].light_energy = q[2]
+			q[0].omni_range = 6.0
+			q[0].shadow_enabled = true
+			q[0].shadow_bias = 0.03
 		for p in POSTS:
-			var a: Avatar = avatars[p]
-			a.visible = true
-			a.seated = false
-			a.position = spots[p]
-			a.target_pos = spots[p]
-			a.target_yaw = turn[p]
-			a.rotation.y = turn[p]
-		fill.position = Vector3(-0.5, 1.75, 0.25)
+			avatars[p].visible = true
+		var z := lerpf(x0, x1, smoothstep(0.0, 3.0, t))
+		look(I + Vector3(side * 7.4, 2.05, z), I + Vector3(0, 1.72, z), fov, true)
+		if not _open:
+			# the near wall is cut away in the material; moving the near plane
+			# instead would make the renderer drop every lamp
+			_open = true
+			var m := Kit.mat(true)
+			var sh := Shader.new()
+			sh.code = m.shader.code.replace("void fragment() {", "void fragment() {\n	if ((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).x * %.1f > 2.25) discard;" % side)
+			m.shader = sh
+		view[0].material.set_shader_parameter("exposure", 1.5)
+
+	func close(who: String, t: float, fov: float) -> void:
+		for p in POSTS:
+			avatars[p].visible = true
+		look(inner.position + FACE[who], inner.position, fov, true)
+		face_cam(who, 0.02 * t, fov)
+		fill.position = FACE[who] + Vector3(0.05, 0.25, 0.0)
 		fill.light_color = Color(1.0, 0.70, 0.45)
-		fill.light_energy = 2.6
-		look(inner.position + Vector3(-0.42 + 0.03 * t, 1.60, -0.35), inner.position + Vector3(-0.45, 1.52, 1.5), 52, true)
+		fill.light_energy = 0.32
 
 	func step(t: float, dt: float) -> void:
 		now = t
+		cam.near = 0.05
 		_t += dt
 		shake = maxf(0.0, shake - dt * 1.5)
 		flick = maxf(0.0, flick - dt)
@@ -380,20 +386,20 @@ class Reel extends Game:
 				view[0].material.set_shader_parameter("exposure", 1.5)
 			"furnace":
 				if first:
+					fire_heat = 0.5
+					breech = 1
+					avatars.fog.position = Vector3(1.02, 0, 1.18)
+					avatars.fog.target_pos = avatars.fog.position
+					avatars.fog.rotation.y = PI
+				if t < 2.5:
+					_job = "burn"
+					_job_t = clampf(t, 0.0, 1.3)
+				if avatars.fog.held.get_child_count() == 0:
 					avatars.fog.set_held("coal")
-				my_post = "fog"
-				for q in POSTS:
-					avatars[q].visible = q == "fog"
-				var a: Avatar = avatars.fog
-				a.seated = false
-				a.position = Vector3(0.36, 0, 1.38 + 0.08 * sin(t * 3.0))
-				a.target_pos = a.position
-				a.target_yaw = PI + 0.75
-				a.rotation.y = a.target_yaw
-				look(I + Vector3(1.72 - t * 0.06, 1.22, 0.42), I + Vector3(0.62, 1.10, 1.62), 60, true)
+				look(I + Vector3(-0.35 + t * 0.05, 1.62, 0.82), I + Vector3(0.95, 1.18, 1.55), 62, true)
 				fill.position = Vector3(0.75, 1.55, 0.75)
 				fill.light_color = Color(1.0, 0.48, 0.16)
-				fill.light_energy = 3.0
+				fill.light_energy = 0.4
 			"wheels":
 				drive(clampf((t + 0.2) * 1.6, 0.0, 2.6), dt)
 				light(tank_pos + Vector3(-5.0, 2.0, -2.0), Color(1.0, 0.72, 0.45), 4.0)
@@ -434,7 +440,9 @@ class Reel extends Game:
 					_dust(4)
 					shake = 0.5
 					flick = 0.5
-				huddle(t)
+				fire_heat = 0.95
+				breech = 1
+				section(t, -1.0, -0.75, -0.35, 27)
 			"lurk":
 				if first:
 					ext.headlight.light_energy = 0.0
@@ -463,21 +471,31 @@ class Reel extends Game:
 				look(Vector3(18, 1.35, 2.2), e.pos + Vector3(0, 1.2, 0), 56)
 				if at("s", 0.3):
 					cue("scream", 1)
-			"mgside", "tracers":
+			"mgside", "tracers", "bow":
 				if first:
 					for i in 7:
 						beast(Vector3(14.5 + fmod(i * 3.1, 7.0), 0, -22 - i * 3.0), [0, 0, 0, 2][i % 4])
 				run_beasts(5.0, dt)
 				drive(1.4, dt)
 				turret_yaw = 0.35 if name_ == "mgside" else 0.0
-				if t > -0.4:
+				if t > -0.4 and name_ != "bow":
 					mg_at(nearest())
+				elif t > -0.4:
+					var n := nearest()
+					combat.bow_heat = 0.2
+					if combat._bow_t <= 0.0:
+						combat.fire_bow(ext.bow_muzzle.global_position, (n - ext.bow_muzzle.global_position).normalized())
 				var m := ext.mg_muzzle.global_position
-				if name_ == "mgside":
-					look(m + Vector3(-1.5, 0.15, -1.9), m + Vector3(0.1, 0.0, 0.7), 50)
+				if name_ == "bow":
+					m = ext.bow_muzzle.global_position
+					look(m + Vector3(-0.75, 0.15, -1.7), m + Vector3(0.05, 0.10, 0.6), 50)
+					light(m + Vector3(-1.2, 0.9, -1.6), Color(1.0, 0.72, 0.45), 1.6)
+				elif name_ == "mgside":
+					look(m + Vector3(-1.9, 0.35, -0.5), m + Vector3(0.0, 0.0, 0.25), 46)
 				else:
 					look(m + Vector3(1.3, 0.55, 2.6), m + Vector3(-0.6, -0.9, -9), 52)
-				light(tank_pos + Vector3(-5, 5, 4), Color(0.55, 0.66, 0.95), 2.5)
+				if name_ != "bow":
+					light(tank_pos + Vector3(-5, 5, 4), Color(0.55, 0.66, 0.95), 2.5)
 			"mgpov":
 				my_post = "cap"
 				lean = 1.0
@@ -491,21 +509,15 @@ class Reel extends Game:
 				if t > -1.0:
 					mg_at(nearest())
 			"load":
-				my_post = "fog"
+				breech = 0
+				_at_breech = true
 				if first:
-					avatars.fog.set_held("AP")
-				for q in POSTS:
-					avatars[q].visible = q == "fog"
-				var a: Avatar = avatars.fog
-				a.seated = false
-				a.position = Vector3(-0.35 + 0.35 * smoothstep(0.0, 0.6, t), 0, 1.35 - 0.25 * smoothstep(0.0, 0.6, t))
-				a.target_pos = a.position
-				a.target_yaw = -0.6
-				a.rotation.y = -0.6
-				look(I + Vector3(-1.05, 1.55, 0.0), I + Vector3(0.12, 1.25, 1.0), 54, true)
-				fill.position = Vector3(-0.75, 1.75, 0.5)
-				fill.light_color = Color(1.0, 0.70, 0.45)
-				fill.light_energy = 2.5
+					avatars.fog.position = Vector3(0.42, 0, 1.40)
+					avatars.fog.target_pos = avatars.fog.position
+				look(I + Vector3(-0.50, 1.72, 0.62 + 0.08 * t), I + Vector3(0.42, 1.38, 0.98), 64, true)
+				fill.position = Vector3(-0.1, 1.9, 0.5)
+				fill.light_color = Color(1.0, 0.62, 0.34)
+				fill.light_energy = 0.32
 				if at("b", 0.55):
 					cue("breech")
 					shake = 0.25
@@ -551,11 +563,11 @@ class Reel extends Game:
 				my_post = "ati"
 				drive(0.8, dt)
 				if at("h", 0.25):
-					hull_damage(14.0, true, tank_pos + Vector3(-12, 0, 8))
+					hull_damage(14.0, true, tank_pos + Vector3(12, 0, -4))
 				if at("h2", 1.0):
 					hull_damage(9.0, true, tank_pos + Vector3(10, 0, 9))
-				huddle(t)
 				hull = 58
+				section(t, -1.0, 0.1, 0.1, 21)
 			"pack":
 				if first:
 					ext.visible = false
@@ -606,7 +618,7 @@ class Reel extends Game:
 				look(Vector3(18 + 4.6 * s, 5.0, -10.5 - t * 0.6), Vector3(p.x - 0.4 * s, 13.4, p.z + 1.0), 48)
 				light(Vector3(18 + 7 * s, 9, -19), Color(1.0, 0.55, 0.35), 5.0)
 			"faces":
-				talker("ati", Vector3(0.0, 0, 1.55), Vector3(-0.04, 1.66, 0.84), 46.0, -0.32)
+				close("ati", t, 40.0)
 				hull = 70
 				if at("st", 1.2):
 					cue("stomp", 12)
@@ -637,7 +649,7 @@ class Reel extends Game:
 				if at("h2", 0.8):
 					hull_damage(10.0, true, tank_pos + Vector3(-12, 0, -2))
 					leaks[1] = true
-				talker("cap", Vector3(0.0, 0, 1.55), Vector3(-0.12, 1.66, 0.80), 50.0, 0.28)
+				close("cap", t, 46.0)
 				view[0].material.set_shader_parameter("danger", 0.18)
 			"charge":
 				if first:
@@ -691,10 +703,11 @@ class Reel extends Game:
 				if at("fire", 2.1):
 					fire_at(Combat.eye_of(e))
 					cue("whiteout")
-		if name_ in ["cannon", "gunheap", "aim", "struck", "again", "broadside", "last", "mgside", "tracers", "mgpov"]:
+		if name_ in ["cannon", "gunheap", "aim", "struck", "again", "broadside", "last", "mgside", "tracers", "mgpov", "bow"]:
 			sim = true
 		if sim:
 			combat._mg_t -= dt
+			combat._bow_t -= dt
 			combat._update_shells(dt, true)
 			for id in combat.enemies.keys():
 				var e: Dictionary = combat.enemies[id]
@@ -715,8 +728,6 @@ class Reel extends Game:
 				var f := smoothstep(0.6, 1.1, now)
 				for p in POSTS:
 					avatars[p].head.rotation.x = 0.42 * f
-			if name_ == "load":
-				avatars.fog.arms[0].rotation.x = 1.25
 		if pov:
 			_camera(dt)
 			_inside = lean < 1.0

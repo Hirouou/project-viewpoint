@@ -72,7 +72,7 @@ func _world(w: Node3D) -> void:
 	fg.city = City.new(7)
 	get_root().add_child(fg)
 	inner.map_draw.game = fg
-	if not (only.begins_with("in_") or clip == "tripulacao"):
+	if not (only.substr(0, 3) in ["in_", "sec", "fc_"] or clip == "tripulacao"):
 		City.new(7).build(w)
 	print("city ms ", Time.get_ticks_msec() - t0)
 	tank = TankExt.new()
@@ -93,15 +93,30 @@ func _world(w: Node3D) -> void:
 	w.add_child(h)
 	h.position = Vector3(60, 0, 18)
 	h.rotation.y = PI
-	for i in 3:
+	# the crew at their posts, hands on the controls
+	var I := inner
+	var on := func(n: Node3D, p: Vector3) -> Vector3: return I.to_local(n.global_transform * p)
+	var hold := [
+		[Vector3(-0.02, 1.36, 0.80), Vector3(0.09, 1.70, 0.79)],
+		[on.call(I.lever_l, Vector3(0, 0.7, 0.03)), on.call(I.lever_r, Vector3(0, 0.7, 0.03))],
+		[on.call(I.wheel_trav, Vector3(0.215, 0, 0.09)), on.call(I.wheel_elev, Vector3(0.18, 0, 0.09))],
+		[on.call(I.peri_tube, Vector3(-0.25, -0.2, 0.03)), on.call(I.peri_tube, Vector3(0.25, -0.2, 0.03))]]
+	if only.begins_with("sec"):
+		for z in [-2.0, 0.0, 1.9]:
+			for x in [-1.9, 1.9]:
+				inner._light(Vector3(x, 1.9, z), Color(1.0, 0.72, 0.48), 2.4, 3.2)
+	for i in 4:
 		var a := Avatar.new()
 		inner.add_child(a)
-		a.setup([Color(0.6, 0.16, 0.1), Color(0.18, 0.34, 0.42), Color(0.62, 0.45, 0.14)][i], ["Ana", "Beto", "Caio"][i], i)
-		a.position = [Vector3(-0.35, 0, 0.35), Vector3(-0.4, 0, -1.2), Vector3(0.0, 0, 1.55)][i]
-		a.visible = not only in ["in_driver", "in_gunner", "in_loader", "in_furnace", "in_wide", "in_gunpost"]
-		a.rotation.y = [PI, PI + 0.4, 0.0][i]
+		a.setup([Color(0.6, 0.16, 0.1), Color(0.18, 0.34, 0.42), Color(0.62, 0.45, 0.14), Color(0.42, 0.42, 0.36)][i], "", i)
+		a.position = TankInt.SEATS[["loader", "driver", "gunner", "commander"][i]].pos
+		a.seated = i > 0
+		a.hands = hold[i]
+		a.visible = not only in ["in_driver", "in_gunner", "in_loader", "in_commander"]
+		a.rotation.y = -0.45 if i == 0 else 0.0
 		a.target_pos = a.position
 		a.target_yaw = a.rotation.y
+		a.look_yaw = [0.3, -0.6, 0.6, -0.8][i] if only.begins_with("fc_") else 0.0
 		avas.append(a)
 	inner.visor_cam.global_transform = tank.cam_visor.global_transform
 
@@ -114,6 +129,14 @@ func _more_shots() -> void:
 		["in_face0", I + Vector3(-0.35, 1.68, 0.95), I + Vector3(-0.35, 1.60, 0.35), 40],
 		["in_face1", I + Vector3(-0.62, 1.68, -0.62), I + Vector3(-0.4, 1.60, -1.2), 40],
 		["in_face2", I + Vector3(0.0, 1.68, 0.95), I + Vector3(0.0, 1.60, 1.55), 40],
+		["sec_left", I + Vector3(-8.2, 2.3, -0.3), I + Vector3(0, 1.72, -0.3), 42, 5.95],
+		["sec_right", I + Vector3(8.2, 2.3, -0.3), I + Vector3(0, 1.72, -0.3), 42, 5.95],
+		["sec_wide", I + Vector3(0.6, 2.25, -2.3), I + Vector3(-0.7, 1.75, 1.3), 80],
+		["fc_mot", I + Vector3(-0.86, 1.36, -2.78), I + Vector3(-1.45, 1.22, -2.13), 44],
+		["fc_ati", I + Vector3(0.98, 1.68, -1.86), I + Vector3(1.45, 1.48, -1.18), 44],
+		["fc_cap", I + Vector3(-0.74, 2.70, 1.16), I + Vector3(-1.45, 2.68, 1.50), 46],
+		["fc_fog", I + Vector3(-0.42, 1.72, 0.70), I + Vector3(-0.15, 1.62, 1.42), 44],
+		["ex_bow", T + Vector3(3.6, 1.7, -7.4), T + Vector3(0.5, 2.1, -1.5), 38],
 		["ex_tank", T + Vector3(-4.6, 2.3, -7.8), T + Vector3(0, 1.9, 0), 55],
 		["ex_tank2", T + Vector3(4.2, 2.0, -7.6), T + Vector3(0, 2.0, 0), 55],
 		["ex_street", Vector3(18, 2.4, 4), Vector3(17, 4.2, -60), 60],
@@ -136,7 +159,8 @@ func _pose(s: Array) -> void:
 		cam.look_at(s[2], Vector3.UP)
 		optic.mode = ""
 	cam.fov = s[3]
-	Look.set_mode(cam, view[0], s[0].begins_with("in_"))
+	Look.set_mode(cam, view[0], s[0].substr(0, 3) in ["in_", "sec", "fc_"])
+	cam.near = s[4] if s.size() > 4 else 0.05
 
 
 func _process(d: float) -> bool:
@@ -148,6 +172,8 @@ func _process(d: float) -> bool:
 		return true
 	var s = shots[idx]
 	inner.animate(minf(d, 0.05), 0.5, 0.6, 1.1, 0.7, false)
+	for a in avas:
+		a.update_anim(0.1)
 	inner.visor_cam.global_transform = tank.cam_visor.global_transform
 	_pose(s)
 	if frame % 10 == 0:

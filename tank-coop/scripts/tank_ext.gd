@@ -26,6 +26,10 @@ var mg_barrel: Node3D
 var mg_muzzle: Node3D
 var mg_flash: Node3D
 var _flash_t := 0.0
+var bow: Node3D  # hull machine gun, slaved to the gunner's sight
+var bow_muzzle: Node3D
+var bow_flash: Node3D
+var _bow_t := 0.0
 
 
 func _init() -> void:
@@ -71,6 +75,13 @@ func _hull() -> void:
 	k.tex = Kit.T_PLAIN
 	k.boxp(Vector3(-0.72, 1.90, -2.84), Vector3(0.62, 0.10, 0.02), Kit.BLACK * 0.4)
 	_rivets(k, Vector3(-1.2, 2.08, -2.1), Vector3(-0.25, 2.08, -2.1), Vector3.UP, 0.19)
+	# bow machine gun: armoured blister and ball beside the driver
+	k.tex = Kit.T_WHITE
+	k.boxp(Vector3(0.74, 1.84, -2.42), Vector3(0.86, 0.40, 0.72), w * 0.9)
+	_rivets(k, Vector3(0.36, 2.05, -2.1), Vector3(1.12, 2.05, -2.1), Vector3.UP, 0.19)
+	k.tex = Kit.T_IRON
+	k.lathe(Kit.xf(Vector3(0.74, 1.86, -2.76), Vector3(-H, 0, 0)), [Vector2(0.24, 0), Vector2(0.24, 0.07), Vector2(0.17, 0.09)], 12, Kit.IRON)
+	k.ball(Kit.xf(Vector3(0.74, 1.86, -2.80)), Vector3.ONE * 0.16, Kit.IRON * 0.9, 12, 8)
 	# boiler drum lying across the engine deck
 	k.tex = Kit.T_RUST
 	var bt := Kit.xf(Vector3(0, 2.12, 2.45), Vector3(H, 0, 0))
@@ -266,7 +277,9 @@ func _turret() -> void:
 	pk.tex = Kit.T_PLAIN
 	pk.boxp(Vector3(0, 0.52, -0.155), Vector3(0.24, 0.13, 0.01), Color(0.16, 0.22, 0.24))
 	pk.instance(periscope)
+	_cupola()
 	_machine_gun()
+	_bow_gun()
 	cam_peri = Node3D.new()
 	periscope.add_child(cam_peri)
 	cam_peri.position = Vector3(0, 0.55 + 0.32, -0.3)
@@ -318,6 +331,57 @@ func _machine_gun() -> void:
 	l.light_cull_mask = 1
 	mg_flash.add_child(l)
 	mg_flash.visible = false
+
+
+## Raised ring with vision blocks round the captain's hatch.
+func _cupola() -> void:
+	var k := Kit.new(12, Kit.T_WHITE, 0.6, 0.02)
+	var c := Vector3(-0.45, 0.80, 0.42)
+	k.lathe(Kit.xf(c), [Vector2(0.52, 0), Vector2(0.52, 0.30), Vector2(0.44, 0.36), Vector2(0.1, 0.38)], 14, Color(0.42, 0.415, 0.39))
+	k.tex = Kit.T_IRON
+	for i in 7:
+		var a := -2.1 + i * 0.7
+		var t := Kit.xf(c + Vector3(sin(a), 0, -cos(a)) * 0.52 + Vector3(0, 0.22, 0), Vector3(0, -a, 0))
+		k.box(t, Vector3(0.24, 0.13, 0.08), Kit.IRON)
+		k.tex = Kit.T_PLAIN
+		k.box(t * Kit.xf(Vector3(0, 0, -0.042)), Vector3(0.17, 0.06, 0.01), Color(0.42, 0.24, 0.10))
+		k.tex = Kit.T_IRON
+	k.instance(turret)
+
+
+func _bow_gun() -> void:
+	bow = Node3D.new()
+	add_child(bow)
+	bow.position = Vector3(0.74, 1.86, -2.80)
+	var b := Kit.new(34, Kit.T_IRON, 1.4, 0.008)
+	b.lathe(Kit.xf(Vector3.ZERO, Vector3(-H, 0, 0)), [Vector2(0.075, 0.1), Vector2(0.07, 0.62), Vector2(0.032, 0.66), Vector2(0.032, 0.86), Vector2(0.055, 0.88), Vector2(0.06, 1.0), Vector2(0.03, 1.0), Vector2(0.02, 0.9)], 10, Kit.IRON)
+	for i in 5:
+		b.torus(Kit.xf(Vector3(0, 0, -0.18 - i * 0.1)), 0.072, 0.012, Kit.STEEL * 0.7, 10, 4)
+	b.instance(bow)
+	bow_muzzle = Node3D.new()
+	bow.add_child(bow_muzzle)
+	bow_muzzle.position = Vector3(0, 0, -1.05)
+	bow_flash = mg_flash.duplicate()
+	bow_muzzle.add_child(bow_flash)
+	bow_flash.visible = false
+
+
+const BOW_ARC := 0.75
+
+## The bow gun follows the gunner's eye as far as its ball mount allows.
+## Returns true while the target is inside that arc.
+func aim_bow(world: Vector3) -> bool:
+	var v := to_local(world) - bow.position
+	var yaw := atan2(-v.x, -v.z)
+	var pitch := atan2(v.y, Vector2(v.x, v.z).length())
+	bow.rotation = Vector3(clampf(pitch, -0.22, 0.32), clampf(yaw, -BOW_ARC, BOW_ARC), 0)
+	return absf(yaw) < BOW_ARC + 0.04
+
+
+func bow_kick() -> void:
+	_bow_t = 0.045
+	bow_flash.visible = true
+	bow_flash.rotation.z = randf() * TAU
 
 
 func mg_kick() -> void:
@@ -396,6 +460,9 @@ func animate(speed: float, yaw_rate: float, turret_yaw: float, gun_pitch: float,
 	periscope.rotation.y = peri_yaw
 	mg.rotation.x = peri_pitch
 	cam_peri.rotation.x = peri_pitch
+	_bow_t -= delta
+	if _bow_t <= 0.0:
+		bow_flash.visible = false
 	_flash_t -= delta
 	if _flash_t <= 0.0:
 		mg_flash.visible = false

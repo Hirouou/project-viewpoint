@@ -17,6 +17,8 @@ const SLOTS := [Vector3(-1.95, 1.65, -1.5), Vector3(1.95, 1.65, -1.5), Vector3(-
 const STRIDE := 11
 const MG_RATE := 11.0
 const MG_BELT := 200
+const BOW_RATE := 9.0
+const BOW_BELT := 150
 
 var game: Node
 var city: City
@@ -32,6 +34,11 @@ var stats := {"spawned": 0, "killed": 0, "clings": 0, "leaps": 0, "ambush": 0, "
 var spawn_enabled := true
 var ambient_guns := true
 var _mg_t := 0.0
+# the gunner's bow gun
+var bow_ammo := BOW_BELT
+var bow_heat := 0.0
+var bow_jam := false
+var _bow_t := 0.0
 var _clock := 0.0
 var _next_id := 1
 var _spawn_t := 3.0
@@ -104,6 +111,10 @@ func host_update(dt: float) -> void:
 	if mg_jam and mg_heat < 0.35:
 		mg_jam = false
 	_mg_t -= dt
+	bow_heat = maxf(0.0, bow_heat - dt * (0.10 if bow_jam else 0.22))
+	if bow_jam and bow_heat < 0.35:
+		bow_jam = false
+	_bow_t -= dt
 	if spawn_enabled:
 		_director(dt)
 	if absf(game.yaw_rate) > 0.45:
@@ -846,7 +857,26 @@ func fire_mg(from: Vector3, dir: Vector3) -> bool:
 	if mg_heat >= 1.0:
 		mg_jam = true
 		game.event("mg_jam", [])
-	var sp := 0.006 + mg_heat * 0.012
+	_mg_round(from, dir, 0.006 + mg_heat * 0.012, 0)
+	return true
+
+
+## The same, for the gun in the front plate.
+func fire_bow(from: Vector3, dir: Vector3) -> bool:
+	if _bow_t > 0.0 or bow_jam or bow_ammo <= 0:
+		return false
+	_bow_t = 1.0 / BOW_RATE
+	bow_ammo -= 1
+	bow_heat += 0.05
+	noise = maxf(noise, 0.55)
+	if bow_heat >= 1.0:
+		bow_jam = true
+		game.event("bow_jam", [])
+	_mg_round(from, dir, 0.007 + bow_heat * 0.012, 1)
+	return true
+
+
+func _mg_round(from: Vector3, dir: Vector3, sp: float, gun: int) -> void:
 	dir = (dir + Vector3(rng.randf_range(-sp, sp), rng.randf_range(-sp, sp), rng.randf_range(-sp, sp))).normalized()
 	var reach := 140.0
 	var s := 2.0
@@ -892,13 +922,17 @@ func fire_mg(from: Vector3, dir: Vector3) -> bool:
 				kill(hit, dir * 5.0 + Vector3(0, 2.5, 0))
 		elif hs == WALKER:
 			_hurt(hit, e, 0.05)
-	game.event("mg", [end, what])
-	return true
+	game.event("mg", [end, what, gun])
 
 
 func load_belt() -> void:
 	mg_ammo = MG_BELT
 	game.event("mg_belt", [])
+
+
+func load_bow() -> void:
+	bow_ammo = BOW_BELT
+	game.event("mg_belt", [1])
 
 
 # ============================================================== shells

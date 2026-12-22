@@ -6,7 +6,8 @@ from edl import *
 S='/tmp/claude-0/s/462489978673/scratchpad/trailer/'; R='/home/user/project-viewpoint/tank-coop/'
 W,H=1920,804; F=24
 STEN=R+'fonts/BlackOpsOne.ttf'; MONO=R+'fonts/VT323.ttf'
-SUB={'r1':'Aqui é o Farol. Se ainda tem alguém vivo aí fora, responde.','c1':'Somos quatro. Um tanque velho, e carvão pra uma noite.','f1':'Fornalha acesa, capitão.','c2':'Então anda, Beto.','a1':'Capitão. Tô escutando alguma coisa.','c3':'Desliga o motor.','c4':'Contato! Contato na frente!','m1':'Tão subindo no tanque!','a2':'Acertou o casco! Desgraçados!','m2':'Aquilo não é um prédio.','a3':'Fogo!','a4':'Eu acertei! Por que ele não caiu?','c5':'Carrega! Carrega de novo!','r2':'Fornalha, sai daí! Sai daí agora!','c6':'Agora.','m3':'Alguém viu meu café?','f2':'Queimei.','m4':'O café?','f3':'A caneca.'}
+from tlines import L as _L
+SUB={k:t.lstrip('!~') for k,w,t in _L}
 import wave
 def ln(k):
     w=wave.open(S+'voz/'+k+'.wav'); return w.getnframes()/w.getframerate()

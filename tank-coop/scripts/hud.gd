@@ -37,7 +37,7 @@ func controls() -> Array:
 		"mot":
 			return [lev_l, lev_r, 0.0, 0.0]
 		"ati":
-			return [-stick.x, -stick.y, 0.0, 0.0]
+			return [-stick.x, -stick.y, 1.0 if firing else 0.0, 0.0]
 		"cap":
 			return [_aim_yaw, _aim_pitch, 1.0 if firing else 0.0, 0.0]
 	return [0.0, 0.0, 0.0, 0.0]
@@ -90,11 +90,13 @@ func _unhandled_input(e: InputEvent) -> void:
 		match e.physical_keycode:
 			KEY_SPACE:
 				_fire(true)
+			KEY_F:
+				firing = g.my_post == "ati"
 			KEY_E:
 				g.eye_in = not g.eye_in
 			KEY_ESCAPE:
 				paused = not paused
-	elif e is InputEventKey and not e.pressed and e.physical_keycode == KEY_SPACE:
+	elif e is InputEventKey and not e.pressed and e.physical_keycode in [KEY_SPACE, KEY_F]:
 		firing = false
 	elif e is InputEventScreenTouch:
 		var p := _local(e.position)
@@ -143,6 +145,9 @@ func _button(b: String, i: int, p: Vector2) -> bool:
 		"fire":
 			touches[i] = {"role": "fire", "start": p, "pos": p, "moved": 0.0, "t": _t}
 			_fire(true)
+		"bow":
+			touches[i] = {"role": "fire", "start": p, "pos": p, "moved": 0.0, "t": _t}
+			firing = true
 		"ap", "he":
 			g.act("want", int(b == "he"))
 			Sfx.play("click", 0.6)
@@ -312,7 +317,8 @@ func _subtitles(y: float) -> void:
 	var fs := 31
 	var words := s.split(" ")
 	var lines := [""]
-	var maxw := size.x * 0.66
+	# the gunner's buttons sit close to the middle
+	var maxw := size.x * (0.38 if g.my_post == "ati" and g.state == "play" else 0.66)
 	for w in words:
 		var tryl: String = (lines[-1] + " " + w).strip_edges()
 		var wide := font.get_string_size(name_ + tryl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -402,6 +408,12 @@ func _gunner() -> void:
 	_txt(Vector2(size.x - 111, size.y - 272), names[g.breech], 26, AMBER if ready_ else RED, 1)
 	_box("ap", Rect2(size.x - 372, size.y - 180, 164, 62), "PERF %d" % g.ap, g.want_shell == 0)
 	_box("he", Rect2(size.x - 372, size.y - 252, 164, 62), "EXPL %d" % g.he, g.want_shell == 1)
+	# the bow gun: hold to fire where the sight points, while it can reach
+	var c := g.combat
+	var low := c.bow_ammo < 30
+	_box("bow", Rect2(size.x - 372, size.y - 354, 164, 92), "METRALHA" if g.bow_ok else "FORA DO ARCO", firing, RED if g.bow_ok else DIM, 32 if g.bow_ok else 23)
+	_box("belt", Rect2(size.x - 372, size.y - 408, 164, 46), "FITA %d" % c.bow_ammo, low, RED if low else AMBER)
+	_bar(Vector2(size.x - 372, size.y - 424), 164, c.bow_heat, "TRAVOU" if c.bow_jam else "CALOR", RED if c.bow_heat > 0.7 or c.bow_jam else AMBER)
 	_stick()
 
 
