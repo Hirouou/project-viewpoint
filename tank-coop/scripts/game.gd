@@ -333,7 +333,8 @@ func _react(what: String, a: Array) -> void:
 			else:
 				ext.rifle_kick()
 			Fx.tracer(combat, muzzle.global_position, a[0])
-			Sfx.play("mg", 0.55 if my_post == mine else 0.3, [1.0, 0.86, 1.35][a[2]])
+			# quieter with the head inside, away from the sights
+			Sfx.play(["mg", "bow", "carbine"][a[2]], (0.62 if my_post == mine else 0.34) * (1.0 if eye_in else 0.75))
 			if a[1] != 1:
 				Fx.sparks(combat, a[0], 5)
 			if my_post == mine:
@@ -355,7 +356,7 @@ func _react(what: String, a: Array) -> void:
 			if a[2] < 2:
 				ext.recoil()
 				shake = maxf(shake, 0.55)
-				Sfx.play("cannon", 0.8, 0.8)
+				Sfx.play("cannon", 1.0)
 				Sfx.play("casing", 0.6)
 		"hurt":
 			if a[2] >= 1.0 and my_post == "ati":

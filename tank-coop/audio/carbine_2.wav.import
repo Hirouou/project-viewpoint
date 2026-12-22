@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://d0m4lirl402ev"
-path="res://.godot/imported/explosion.wav-0707ec12f62a9d18c58097af49e20ddc.sample"
+uid="uid://ddyrd8chp6aqk"
+path="res://.godot/imported/carbine_2.wav-3ee362cae7e065679aa679195d368682.sample"
 
 [deps]
 
-source_file="res://audio/explosion.wav"
-dest_files=["res://.godot/imported/explosion.wav-0707ec12f62a9d18c58097af49e20ddc.sample"]
+source_file="res://audio/carbine_2.wav"
+dest_files=["res://.godot/imported/carbine_2.wav-3ee362cae7e065679aa679195d368682.sample"]
 
 [params]
 

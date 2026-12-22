@@ -366,7 +366,7 @@ def radio():
 SOUNDS = {
     "engine": engine_loop, "tracks": track_loop, "wind": wind_loop, "furnace": furnace_loop,
     "hiss": hiss_loop, "alarm": alarm_loop, "drone": drone_loop,
-    "cannon": cannon, "explosion": explosion, "hull_hit": hull_hit, "bang": creature_bang,
+    "bang": creature_bang,
     "scream": scream, "growl": growl, "shell_load": shell_load, "breech": breech_close,
     "lever": lever, "tick": tick, "shovel": shovel, "furnace_door": furnace_door, "buzzer": buzzer,
     "ricochet": ricochet, "scrape": scrape, "wrench": wrench, "step": step, "casing": casing,

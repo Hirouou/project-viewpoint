@@ -1103,7 +1103,8 @@ func on_event(what: String, a: Array) -> void:
 	match what:
 		"shell":
 			on_shell(a[0], a[1], a[2], a[3])
-			say.call("cannon", a[0], 1.0, 1.0 if a[2] < 2 else 0.8, 220.0)
+			if a[2] >= 2:  # our own is played by the cabin
+				say.call("cannon", a[0], 1.0, 1.1, 220.0)
 		"boom":
 			Fx.boom(self, a[0], [0.6, 1.0, 0.7, 0.6][a[1]])
 			say.call("explosion", a[0], 1.0, 1.0, 220.0)

@@ -60,5 +60,5 @@ def chitter():
 
 
 if __name__ == "__main__":
-    for f in (mg, mg_belt, toll, beam, stomp, howl, chitter):
+    for f in (mg_belt, toll, beam, stomp, howl, chitter):
         save(f.__name__, f())

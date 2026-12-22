@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://ctgmw7i826mcy"
-path="res://.godot/imported/cannon.wav-250bc1019ff845b33510d475610d3398.sample"
+uid="uid://bvormefflriaq"
+path="res://.godot/imported/explosion_3.wav-fa694767df654f994959516965bd7aff.sample"
 
 [deps]
 
-source_file="res://audio/cannon.wav"
-dest_files=["res://.godot/imported/cannon.wav-250bc1019ff845b33510d475610d3398.sample"]
+source_file="res://audio/explosion_3.wav"
+dest_files=["res://.godot/imported/explosion_3.wav-fa694767df654f994959516965bd7aff.sample"]
 
 [params]
 

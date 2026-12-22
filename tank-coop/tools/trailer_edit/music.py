@@ -143,7 +143,10 @@ def rd(p):
     w=wave.open(p); x=np.frombuffer(w.readframes(w.getnframes()),np.int16)/32768.; x=x.reshape(-1,w.getnchannels()).mean(1)
     r=w.getframerate(); return x if r==SR else resample_poly(x,SR,r)
 C={}
+TAKES={'mg':5,'bow':5,'carbine':3,'cannon':2,'explosion':3,'hull_hit':2}; LAST={}
 def snd(n):
+    if n in TAKES:  # another recording every time
+        k=int(rng.integers(1,TAKES[n]+1)); k=k%TAKES[n]+1 if k==LAST.get(n) else k; LAST[n]=k; n=f'{n}_{k}'
     if n not in C: C[n]=rd(A+n+'.wav')
     return C[n]
 def bed(n,t,d,g,cut=None,f=.25):
@@ -172,17 +175,17 @@ for t0,name,d in E:
             y=snd(n)
             if rate!=1: y=resample_poly(y,100,int(100*rate))
             y=y[:int(4*SR)]; put(fx,T,y,v,rng.uniform(-.25,.25),fwet,sg)
-        if w=='mg': p('mg',.34,rng.uniform(.95,1.05),.12)
+        if w=='mg': p({'bow':'bow','cling':'carbine'}.get(name,'mg'),.62,rng.uniform(.98,1.02),.14)
         elif w=='shell':
-            if x<2: p('cannon',1.15,.85,.6); put(fx,T,sub(1.6,44),.7)
-            else: p('cannon',.5,.8,.5)
-        elif w=='boom': p('explosion',1.0*max(g,.5),.9,.5); put(fx,T,sub(1.4,40),.45*max(g,.4))
+            if x<2: p('cannon',1.35,1,.4); put(fx,T,sub(1.6,44),.35)
+            else: p('cannon',.6,1.1,.5)
+        elif w=='boom': p('explosion',1.15*max(g,.5),1,.4); put(fx,T,sub(1.4,40),.25*max(g,.4))
         elif w=='toll': put(fx,T,bell(33,8),.8*max(g,.6),0,fwet,.9); p('toll',.6*max(g,.5),.8,.8)
         elif w=='clang': p('toll',.55,1.6,.6)
         elif w=='stomp':
             if T-last.get(w,-9)<.12: continue
             last[w]=T; p('stomp',1.0*max(g,.45),.8,.5); put(fx,T,sub(1.1,46),.75*max(g,.4))
-        elif w=='hit': p('hull_hit',1.0,.9,.4); put(fx,T,sub(.9,60),.5); p('scrape',.3,.8)
+        elif w=='hit': p('hull_hit',1.1,1,.4); put(fx,T,sub(.9,60),.5); p('scrape',.3,.8)
         elif w=='beam': p('beam',.9,.9,.4)
         elif w=='enemy_die': p('scream',.30*max(g,.4),rng.uniform(.9,1.15))
         elif w in('scream','howl'): p(w,.9,.85 if w=='scream' else 1,.6)
@@ -191,7 +194,7 @@ for t0,name,d in E:
 # ------------------------------------------------ voices
 for t,k,g in V:
     x=rd(S+'voz/'+k+'.wav'); x=filt(x,85,'high'); x=x/np.sqrt(np.mean(x[np.abs(x)>.02]**2))*.17
-    put(vo,t,np.tanh(x*1.5)/1.2,g*1.0,0,vwet,.10 if t>12 else .35)
+    put(vo,t,np.tanh(x*1.5)/1.2,g*1.0,0,vwet,.16 if t>12 else .35)
 # ------------------------------------------------ rooms, ducking, master
 def hall(d,dec,cut):
     t=tt(d); ir=np.stack([filt(rng.normal(size=len(t)),cut)*np.exp(-t*dec) for _ in(0,1)],1); ir[:int(.018*SR)]=0; return ir/np.sqrt((ir**2).sum(0))
@@ -201,7 +204,7 @@ e=np.abs(vo).max(1); w=int(.05*SR); e=np.convolve(e,np.ones(w)/w,'same'); e=np.c
 def hush(a,b,f=.03):  # hard silences
     g=np.ones(N); i,j=int(a*SR),int(b*SR); k=int(f*SR); g[i:j]=0; g[i-k:i]=np.linspace(1,0,k); return g[:,None]
 g=hush(47.15,47.98)*hush(86.45,86.98,.25)
-mus*=(1-.45*e)[:,None]*g; fx*=(1-.38*e)[:,None]*g
+mus*=(1-.68*e)[:,None]*g; fx*=(1-.62*e)[:,None]*g
 m=mus*.80+fx*.85+vo*1.65
 m=np.stack([filt(m[:,c],28,'high') for c in(0,1)],1)
 # glue: slow compressor then soft clip

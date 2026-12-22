@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://dxs23uiddckqn"
-path="res://.godot/imported/hull_hit.wav-4d38f02415ddaca1bdd2bde105f5b063.sample"
+uid="uid://bc40b7b3wmr3d"
+path="res://.godot/imported/carbine_1.wav-46116fb3c0cffff2b56b4472850eda70.sample"
 
 [deps]
 
-source_file="res://audio/hull_hit.wav"
-dest_files=["res://.godot/imported/hull_hit.wav-4d38f02415ddaca1bdd2bde105f5b063.sample"]
+source_file="res://audio/carbine_1.wav"
+dest_files=["res://.godot/imported/carbine_1.wav-46116fb3c0cffff2b56b4472850eda70.sample"]
 
 [params]
 

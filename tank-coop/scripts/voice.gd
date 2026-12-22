@@ -15,6 +15,7 @@ static var _cache := {}
 func _ready() -> void:
 	_p = AudioStreamPlayer.new()
 	_p.volume_db = 3.0
+	_p.bus = "Vozes"
 	add_child(_p)
 
 
