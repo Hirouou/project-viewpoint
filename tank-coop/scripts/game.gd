@@ -965,10 +965,10 @@ func _feel_hit(ang: float, amount: float, burning: int) -> void:
 	mi.position = at
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = Color(1.0, 0.55, 0.18)
+	m.albedo_color = Color(0.40, 0.11, 0.02)
 	mi.material_override = m
 	var tw2 := mi.create_tween()
-	tw2.tween_property(m, "albedo_color", Color(0.55, 0.06, 0.01), 2.5)
+	tw2.tween_property(m, "albedo_color", Color(0.16, 0.02, 0.005), 2.5)
 	tw2.tween_property(m, "albedo_color", Color(0.018, 0.012, 0.010), 5.0)
 	_wounds.append(mi)
 	if _wounds.size() > 14:
