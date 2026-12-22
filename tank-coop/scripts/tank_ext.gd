@@ -26,10 +26,22 @@ var mg_barrel: Node3D
 var mg_muzzle: Node3D
 var mg_flash: Node3D
 var _flash_t := 0.0
-var bow: Node3D  # hull machine gun, slaved to the gunner's sight
+var bow: Node3D  # hull machine gun: turns only with the hull
 var bow_muzzle: Node3D
 var bow_flash: Node3D
 var _bow_t := 0.0
+var cam_bow: Node3D
+var cam_mg: Node3D
+var cam_hatch: Node3D  # the captain's eyes, standing in the open hatch
+var rifle: Node3D
+var rifle_muzzle: Node3D
+var rifle_flash: Node3D
+var lid: Node3D
+var captain: Avatar  # seen from outside while he is out
+var glasses: Node3D  # binoculars, as others see them
+var carbine: Node3D
+var _rifle_t := 0.0
+var _rifle_pose := Vector3(0.13, -0.145, -0.40)
 
 
 func _init() -> void:
@@ -280,6 +292,10 @@ func _turret() -> void:
 	_cupola()
 	_machine_gun()
 	_bow_gun()
+	rifle_flash = mg_flash.duplicate()
+	rifle_muzzle.add_child(rifle_flash)
+	rifle_flash.scale = Vector3.ONE * 0.35
+	rifle_flash.visible = false
 	cam_peri = Node3D.new()
 	periscope.add_child(cam_peri)
 	cam_peri.position = Vector3(0, 0.55 + 0.32, -0.3)
@@ -290,8 +306,8 @@ func _turret() -> void:
 
 func _machine_gun() -> void:
 	mg = Node3D.new()
-	periscope.add_child(mg)
-	mg.position = Vector3(0.27, 0.52, 0)
+	gun.add_child(mg)
+	mg.position = Vector3(-0.02, 0.62, -0.35)
 	mg.scale = Vector3.ONE * 1.45
 	var k := Kit.new(31, Kit.T_IRON, 1.4, 0.01)
 	k.boxp(Vector3(-0.12, 0, 0.02), Vector3(0.16, 0.07, 0.12), Kit.IRON)
@@ -331,13 +347,24 @@ func _machine_gun() -> void:
 	l.light_cull_mask = 1
 	mg_flash.add_child(l)
 	mg_flash.visible = false
+	# saddle on the cannon, and a ring sight for the eye behind it
+	var c := Kit.new(35, Kit.T_IRON, 1.4, 0.008)
+	c.boxp(Vector3(0, -0.17, 0.02), Vector3(0.18, 0.20, 0.34), Kit.IRON)
+	c.torus(Kit.xf(Vector3(0, 0.21, 0.02)), 0.045, 0.006, Kit.STEEL * 0.6, 14, 4)
+	c.rod(Vector3(0, 0.10, 0.02), Vector3(0, 0.166, 0.02), 0.006, Kit.STEEL * 0.6)
+	c.rod(Vector3(0, 0.05, -1.10), Vector3(0, 0.185, -1.10), 0.006, Kit.STEEL * 0.6)
+	c.instance(mg)
+	cam_mg = Node3D.new()
+	mg.add_child(cam_mg)
+	cam_mg.position = Vector3(0, 0.215, 0.62)
+	cam_mg.scale = Vector3.ONE / 1.45
 
 
 ## Raised ring with vision blocks round the captain's hatch.
 func _cupola() -> void:
 	var k := Kit.new(12, Kit.T_WHITE, 0.6, 0.02)
 	var c := Vector3(-0.45, 0.80, 0.42)
-	k.lathe(Kit.xf(c), [Vector2(0.52, 0), Vector2(0.52, 0.30), Vector2(0.44, 0.36), Vector2(0.1, 0.38)], 14, Color(0.42, 0.415, 0.39))
+	k.lathe(Kit.xf(c), [Vector2(0.52, 0), Vector2(0.52, 0.30), Vector2(0.44, 0.36), Vector2(0.38, 0.36), Vector2(0.38, 0.10)], 14, Color(0.42, 0.415, 0.39))
 	k.tex = Kit.T_IRON
 	for i in 7:
 		var a := -2.1 + i * 0.7
@@ -346,7 +373,80 @@ func _cupola() -> void:
 		k.tex = Kit.T_PLAIN
 		k.box(t * Kit.xf(Vector3(0, 0, -0.042)), Vector3(0.17, 0.06, 0.01), Color(0.42, 0.24, 0.10))
 		k.tex = Kit.T_IRON
+	k.lathe(Kit.xf(c + Vector3(0, 0.1, 0)), [Vector2(0.39, 0), Vector2(0.01, 0.005)], 14, Kit.BLACK * 0.5)
 	k.instance(turret)
+	lid = Node3D.new()
+	turret.add_child(lid)
+	lid.position = c + Vector3(0, 0.36, 0.42)
+	var l := Kit.new(14, Kit.T_WHITE, 0.6, 0.012)
+	l.lathe(Kit.xf(Vector3(0, 0, -0.42)), [Vector2(0.01, -0.01), Vector2(0.42, -0.01), Vector2(0.44, 0.02), Vector2(0.40, 0.05), Vector2(0.01, 0.07)], 14, Color(0.42, 0.415, 0.39))
+	l.tex = Kit.T_IRON
+	l.torus(Kit.xf(Vector3(0, -0.03, -0.42), Vector3(H, 0, 0)), 0.12, 0.018, Kit.IRON, 10, 4)
+	l.pipe([Vector3(-0.14, 0, 0), Vector3(0.14, 0, 0)], 0.03, Kit.IRON, 6)
+	l.instance(lid)
+	captain = Avatar.new()
+	turret.add_child(captain)
+	captain.setup(Color(0.45, 0.34, 0.13), "", 1)
+	_outdoors(captain)
+	captain.visible = false
+	glasses = Node3D.new()
+	turret.add_child(glasses)
+	var g := Kit.new(37, Kit.T_LEATHER, 2.0, 0.002)
+	for x in [-0.036, 0.036]:
+		g.pipe([Vector3(x, 0, 0.05), Vector3(x, 0, -0.02)], 0.022, Kit.BLACK * 1.6, 9)
+		g.pipe([Vector3(x * 1.25, 0, -0.02), Vector3(x * 1.25, 0, -0.11)], 0.034, Kit.BLACK * 1.6, 9)
+		g.tex = Kit.T_IRON
+		g.torus(Kit.xf(Vector3(x * 1.25, 0, -0.11)), 0.033, 0.005, Kit.STEEL, 10, 4)
+		g.tex = Kit.T_LEATHER
+	g.boxp(Vector3(0, 0, -0.03), Vector3(0.05, 0.02, 0.07), Kit.IRON)
+	g.instance(glasses)
+	glasses.visible = false
+	cam_hatch = Node3D.new()
+	add_child(cam_hatch)
+	_carbine()
+
+
+func _outdoors(n: Node) -> void:
+	if n is VisualInstance3D:
+		n.layers = 1
+	if n is Label3D:
+		n.visible = false
+	if n is MeshInstance3D and n.material_override == Kit.mat(true):
+		n.material_override = Kit.mat(false)
+	for c in n.get_children():
+		_outdoors(c)
+
+
+## The captain's own weapon, held in front of his eyes.
+func _carbine() -> void:
+	rifle = Node3D.new()
+	cam_hatch.add_child(rifle)
+	rifle.position = _rifle_pose
+	var k := Kit.new(36, Kit.T_WOOD, 2.4, 0.002)
+	k.extrude(Kit.xf(Vector3(0, -0.02, 0.12), Vector3(0, H, 0)), PackedVector2Array([Vector2(-0.30, -0.10), Vector2(-0.30, 0.02), Vector2(-0.06, 0.035), Vector2(0.34, 0.03), Vector2(0.34, -0.012), Vector2(0.02, -0.03)]), 0.042, Kit.WOOD * 1.1)
+	k.tex = Kit.T_IRON
+	k.boxp(Vector3(0, 0.025, -0.02), Vector3(0.036, 0.045, 0.24), Kit.IRON * 0.9)
+	k.boxp(Vector3(0, -0.085, -0.05), Vector3(0.028, 0.13, 0.055), Kit.IRON * 0.7, Vector3(0.15, 0, 0))
+	k.pipe([Vector3(0, 0.025, -0.1), Vector3(0, 0.025, -0.62)], 0.011, Kit.STEEL * 0.7, 8)
+	k.boxp(Vector3(0, 0.055, 0.05), Vector3(0.026, 0.022, 0.012), Kit.IRON * 0.6)
+	k.boxp(Vector3(0, 0.050, -0.60), Vector3(0.005, 0.036, 0.008), Kit.IRON * 0.6)
+	# gloved hands and sleeves
+	k.tex = Kit.T_LEATHER
+	var glove := Color(0.20, 0.14, 0.10)
+	k.ball(Kit.xf(Vector3(0.008, -0.05, 0.10)), Vector3(0.036, 0.042, 0.045), glove, 9, 6)
+	k.ball(Kit.xf(Vector3(-0.012, -0.03, -0.26)), Vector3(0.038, 0.034, 0.055), glove, 9, 6)
+	k.tex = Kit.T_CLOTH
+	k.pipe([Vector3(0.012, -0.065, 0.12), Vector3(0.10, -0.26, 0.34)], 0.045, Color(0.30, 0.33, 0.27), 9, 0.06)
+	k.pipe([Vector3(-0.02, -0.045, -0.23), Vector3(-0.20, -0.30, 0.12)], 0.042, Color(0.30, 0.33, 0.27), 9, 0.06)
+	k.instance(rifle)
+	# the same weapon in his hands, for everyone looking from outside
+	carbine = rifle.duplicate()
+	turret.add_child(carbine)
+	carbine.visible = false
+	rifle_muzzle = Node3D.new()
+	rifle.add_child(rifle_muzzle)
+	rifle_muzzle.position = Vector3(0, 0.025, -0.64)
+	rifle.visible = false
 
 
 func _bow_gun() -> void:
@@ -364,18 +464,46 @@ func _bow_gun() -> void:
 	bow_flash = mg_flash.duplicate()
 	bow_muzzle.add_child(bow_flash)
 	bow_flash.visible = false
+	cam_bow = Node3D.new()
+	bow.add_child(cam_bow)
+	cam_bow.position = Vector3(0, 0.17, 0.02)
 
 
-const BOW_ARC := 0.75
+## Lid up and captain out (mode 1 carbine, 2 binoculars), or all shut.
+## mine: this phone is the captain, so his own body stays out of the way.
+func hatch(mode: int, mine: bool, dt: float) -> void:
+	var out := mode > 0
+	lid.rotation.x = lerpf(lid.rotation.x, 1.9 if out else 0.0, 1.0 - exp(-7.0 * dt))
+	cam_hatch.position = turret.transform * Vector3(-0.45, 2.05, 0.36)
+	cam_hatch.rotation = Vector3(cam_peri.rotation.x, turret.rotation.y + periscope.rotation.y, 0)
+	rifle.visible = mode == 1
+	_rifle_t -= dt
+	if _rifle_t <= 0.0:
+		rifle_flash.visible = false
+	rifle.position = rifle.position.lerp(_rifle_pose, 1.0 - exp(-14.0 * dt))
+	captain.visible = out and not mine
+	glasses.visible = captain.visible and mode == 2
+	carbine.visible = captain.visible and mode == 1
+	if captain.visible:
+		captain.target_pos = Vector3(-0.45, 0.52, 0.42)
+		captain.position = captain.target_pos
+		captain.target_yaw = periscope.rotation.y
+		captain.target_pitch = cam_peri.rotation.x * 0.7
+		var b := Basis.from_euler(Vector3(cam_peri.rotation.x, periscope.rotation.y, 0))
+		var eye := Vector3(-0.45, 2.05, 0.36)
+		glasses.transform = Transform3D(b, eye + b * Vector3(0, -0.01, -0.17))
+		carbine.transform = Transform3D(b, eye + b * Vector3(0.12, -0.17, -0.27))
+		if mode == 1:
+			captain.hands = [eye + b * Vector3(0.10, -0.18, -0.52), eye + b * Vector3(0.16, -0.22, -0.20)]
+		else:
+			captain.hands = [eye + b * Vector3(-0.07, -0.03, -0.17), eye + b * Vector3(0.07, -0.03, -0.17)]
+		captain.update_anim(dt)
 
-## The bow gun follows the gunner's eye as far as its ball mount allows.
-## Returns true while the target is inside that arc.
-func aim_bow(world: Vector3) -> bool:
-	var v := to_local(world) - bow.position
-	var yaw := atan2(-v.x, -v.z)
-	var pitch := atan2(v.y, Vector2(v.x, v.z).length())
-	bow.rotation = Vector3(clampf(pitch, -0.22, 0.32), clampf(yaw, -BOW_ARC, BOW_ARC), 0)
-	return absf(yaw) < BOW_ARC + 0.04
+
+func rifle_kick() -> void:
+	_rifle_t = 0.05
+	rifle_flash.visible = true
+	rifle.position = _rifle_pose + Vector3(0, 0.012, 0.07)
 
 
 func bow_kick() -> void:
@@ -458,7 +586,6 @@ func animate(speed: float, yaw_rate: float, turret_yaw: float, gun_pitch: float,
 	turret.rotation.y = turret_yaw
 	gun.rotation.x = gun_pitch
 	periscope.rotation.y = peri_yaw
-	mg.rotation.x = peri_pitch
 	cam_peri.rotation.x = peri_pitch
 	_bow_t -= delta
 	if _bow_t <= 0.0:

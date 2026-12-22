@@ -151,10 +151,10 @@ func _drop_camp() -> void:
 		camp_view = []
 
 const JOBS := {
-	"ati": ["ATIRADOR", "Mira o canhão, escolhe a munição e atira.", "Caio"],
+	"ati": ["CANHÃO", "Gira a torre. Troca entre o canhão e a metralhadora de cima.", "Caio"],
 	"mot": ["MOTORISTA", "Dirige com as duas alavancas e sacode os bichos.", "Beto"],
-	"cap": ["COMANDANTE", "Periscópio, metralhadora e mapa.", "Amaro"],
-	"fog": ["FOGUISTA", "Carvão, carregar o canhão e fechar vazamentos.", "Ana"],
+	"cap": ["CAPITÃO", "Periscópio, binóculo e arma na escotilha. Marca alvos e dá o ritmo.", "Amaro"],
+	"fog": ["METRALHADORA", "Ao lado do motorista. A arma aponta para onde o tanque vira.", "Ana"],
 }
 
 

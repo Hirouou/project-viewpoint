@@ -34,11 +34,17 @@ var stats := {"spawned": 0, "killed": 0, "clings": 0, "leaps": 0, "ambush": 0, "
 var spawn_enabled := true
 var ambient_guns := true
 var _mg_t := 0.0
-# the gunner's bow gun
+# the gun in the front plate, fixed to the hull
 var bow_ammo := BOW_BELT
 var bow_heat := 0.0
 var bow_jam := false
 var _bow_t := 0.0
+# the captain's carbine
+const CLIP := 10
+var clip := CLIP
+var clip_t := 0.0  # seconds left of reloading
+var _rifle_t := 0.0
+var marked := {}  # enemy id -> seconds left; everybody hits these harder
 var _clock := 0.0
 var _next_id := 1
 var _spawn_t := 3.0
@@ -115,6 +121,18 @@ func host_update(dt: float) -> void:
 	if bow_jam and bow_heat < 0.35:
 		bow_jam = false
 	_bow_t -= dt
+	if game.rally_t > 0.0:
+		mg_heat = maxf(0.0, mg_heat - dt * 0.2)
+		bow_heat = maxf(0.0, bow_heat - dt * 0.2)
+	_rifle_t -= dt
+	if clip_t > 0.0:
+		clip_t -= dt
+		if clip_t <= 0.0:
+			clip = CLIP
+	for id in marked.keys():
+		marked[id] -= dt
+		if marked[id] <= 0.0 or not enemies.has(id) or enemies[id].state == DEAD:
+			marked.erase(id)
 	if spawn_enabled:
 		_director(dt)
 	if absf(game.yaw_rate) > 0.45:
@@ -815,6 +833,8 @@ static func _seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
 func _hurt(id: int, e: Dictionary, dmg: float) -> void:
 	if e.state == DEAD:
 		return
+	if marked.has(id):
+		dmg *= 1.35
 	e.hp -= dmg
 	if e.hp <= 0.0:
 		kill(id, Vector3(0, 6, 0))
@@ -876,7 +896,22 @@ func fire_bow(from: Vector3, dir: Vector3) -> bool:
 	return true
 
 
-func _mg_round(from: Vector3, dir: Vector3, sp: float, gun: int) -> void:
+## The captain's carbine, from the open hatch.
+func fire_rifle(from: Vector3, dir: Vector3) -> bool:
+	if _rifle_t > 0.0 or clip_t > 0.0:
+		return false
+	if clip <= 0:
+		clip_t = 1.9
+		game.event("clip", [])
+		return false
+	_rifle_t = 0.27
+	clip -= 1
+	noise = maxf(noise, 0.4)
+	_mg_round(from, dir, 0.004, 2, 2.0)
+	return true
+
+
+func _mg_round(from: Vector3, dir: Vector3, sp: float, gun: int, dmg := 1.0) -> void:
 	dir = (dir + Vector3(rng.randf_range(-sp, sp), rng.randf_range(-sp, sp), rng.randf_range(-sp, sp))).normalized()
 	var reach := 140.0
 	var s := 2.0
@@ -913,7 +948,7 @@ func _mg_round(from: Vector3, dir: Vector3, sp: float, gun: int) -> void:
 		var e: Dictionary = enemies[hit]
 		what = 1 if hs == CREATURE else 2
 		if hs == CREATURE:
-			e.hp -= 1.0
+			e.hp -= dmg * (1.35 if marked.has(hit) else 1.0)
 			e.stun = 0.35
 			game.event("hurt", [hit, dir, 1.0])
 			if e.kind == SAPPER:

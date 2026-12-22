@@ -6,7 +6,7 @@ const AMBER := Color(1.0, 0.72, 0.30)
 const DIM := Color(1.0, 0.72, 0.30, 0.45)
 const INK := Color(0.03, 0.022, 0.018, 0.72)
 const RED := Color(1.0, 0.24, 0.12)
-const LABEL := {"mot": "MOTORISTA", "ati": "ATIRADOR", "cap": "COMANDANTE", "fog": "FOGUISTA"}
+const LABEL := {"mot": "MOTORISTA", "ati": "CANHÃO", "cap": "CAPITÃO", "fog": "METRALHA"}
 
 signal quit
 
@@ -24,6 +24,7 @@ var _btn := {}  # name -> Rect2, rebuilt every frame
 var _aim_yaw := 0.0
 var _aim_pitch := 0.0
 var _last_post := ""
+var _last_mode := 0
 
 
 func _init() -> void:
@@ -40,6 +41,8 @@ func controls() -> Array:
 			return [-stick.x, -stick.y, 1.0 if firing else 0.0, 0.0]
 		"cap":
 			return [_aim_yaw, _aim_pitch, 1.0 if firing else 0.0, 0.0]
+		"fog":
+			return [0.0, g.bow_pitch, 1.0 if firing else 0.0, 0.0]
 	return [0.0, 0.0, 0.0, 0.0]
 
 
@@ -58,6 +61,11 @@ func _process(dt: float) -> void:
 		touches.clear()
 	_keys(dt)
 	if g.my_post == "cap":
+		if g.cap_mode != _last_mode:
+			_last_mode = g.cap_mode
+			firing = false
+			if g.cap_mode == 0:
+				_aim_pitch = clampf(_aim_pitch, -0.5, 0.45)
 		g.peri_yaw = _aim_yaw
 		g.peri_pitch = _aim_pitch
 	queue_redraw()
@@ -78,7 +86,9 @@ func _keys(dt: float) -> void:
 		stick = Vector2(ax, -ay).limit_length(1.0)
 	elif g.my_post == "cap" and (ax != 0.0 or ay != 0.0):
 		_aim_yaw -= ax * dt * 1.2
-		_aim_pitch = clampf(_aim_pitch + ay * dt * 0.7, -0.5, 0.45)
+		_aim_pitch = clampf(_aim_pitch + ay * dt * 0.7, -1.15 if g.cap_mode > 0 else -0.5, 0.6)
+	elif g.my_post == "fog" and ay != 0.0:
+		g.bow_pitch = clampf(g.bow_pitch + ay * dt * 0.3, -0.16, 0.26)
 
 var _kb := false
 
@@ -90,13 +100,18 @@ func _unhandled_input(e: InputEvent) -> void:
 		match e.physical_keycode:
 			KEY_SPACE:
 				_fire(true)
-			KEY_F:
-				firing = g.my_post == "ati"
+			KEY_Q:
+				if g.my_post == "ati":
+					g.act("gun", 1 - g.ati_gun)
+				elif g.my_post == "cap":
+					g.act("hatch", (g.cap_mode + 1) % 3)
+			KEY_R:
+				g.act("belt")
 			KEY_E:
 				g.eye_in = not g.eye_in
 			KEY_ESCAPE:
 				paused = not paused
-	elif e is InputEventKey and not e.pressed and e.physical_keycode in [KEY_SPACE, KEY_F]:
+	elif e is InputEventKey and not e.pressed and e.physical_keycode == KEY_SPACE:
 		firing = false
 	elif e is InputEventScreenTouch:
 		var p := _local(e.position)
@@ -127,7 +142,7 @@ func _press(i: int, p: Vector2) -> void:
 		if _btn[b].has_point(p) and _button(b, i, p):
 			return
 	var role := "look"
-	if g.lean >= 1.0 and g.my_post in ["ati", "cap"]:
+	if g.lean >= 1.0 and g.my_post in ["ati", "cap", "fog"]:
 		role = "aim"
 	touches[i] = {"role": role, "start": p, "pos": p, "moved": 0.0, "t": _t}
 
@@ -145,15 +160,22 @@ func _button(b: String, i: int, p: Vector2) -> bool:
 		"fire":
 			touches[i] = {"role": "fire", "start": p, "pos": p, "moved": 0.0, "t": _t}
 			_fire(true)
-		"bow":
-			touches[i] = {"role": "fire", "start": p, "pos": p, "moved": 0.0, "t": _t}
-			firing = true
+		"gun0", "gun1":
+			g.act("gun", int(b.substr(3)))
+			g.eye_in = true
+			firing = false
+			Sfx.play("lever", 0.5)
+		"cap0", "cap1", "cap2":
+			g.act("hatch", int(b.substr(3)))
+			g.eye_in = true
+		"spot", "rally":
+			g.act(b)
 		"ap", "he":
 			g.act("want", int(b == "he"))
 			Sfx.play("click", 0.6)
 		"belt":
 			g.act("belt")
-		"ord0", "ord1", "ord2":
+		"ord0", "ord1", "ord2", "ord3", "ord4":
 			g.act("order", int(b.substr(3)))
 		_:
 			if b.begins_with("post_"):
@@ -167,9 +189,13 @@ func _button(b: String, i: int, p: Vector2) -> bool:
 
 
 func _fire(down: bool) -> void:
-	if g.my_post == "ati" and down:
-		g.act("fire")
-	elif g.my_post == "cap":
+	if g.my_post == "ati" and g.ati_gun == 0:
+		if down:
+			g.act("fire")
+	elif g.my_post == "cap" and g.cap_mode == 2:
+		if down:
+			g.act("spot")
+	elif g.my_post != "mot":
 		firing = down
 
 
@@ -204,14 +230,18 @@ func _drag(i: int, p: Vector2, rel: Vector2) -> void:
 		"sl", "sr":
 			_slide(k.role, p)
 		"look":
-			g.look_yaw = clampf(g.look_yaw - rel.x * 0.0042, -2.9, 2.9) if g.my_post != "fog" else wrapf(g.look_yaw - rel.x * 0.0042, -PI, PI)
+			g.look_yaw = clampf(g.look_yaw - rel.x * 0.0042, -2.9, 2.9)
 			g.look_pitch = clampf(g.look_pitch - rel.y * 0.0036, -1.1, 0.8)
 		"aim":
 			if g.my_post == "ati":
 				stick = ((p - k.start) / 130.0).limit_length(1.0)
+			elif g.my_post == "fog":
+				g.bow_pitch = clampf(g.bow_pitch - rel.y * 0.0012, -0.16, 0.26)
 			else:
-				_aim_yaw -= rel.x * 0.0021
-				_aim_pitch = clampf(_aim_pitch - rel.y * 0.0018, -0.5, 0.45)
+				# slower through the binoculars, quicker over the carbine
+				var q: float = [1.0, 1.5, 0.35][g.cap_mode]
+				_aim_yaw -= rel.x * 0.0021 * q
+				_aim_pitch = clampf(_aim_pitch - rel.y * 0.0018 * q, -1.15 if g.cap_mode > 0 else -0.5, 0.6)
 
 
 func _slide(b: String, p: Vector2) -> void:
@@ -281,15 +311,16 @@ func _draw() -> void:
 		"cap":
 			_commander()
 		"fog":
-			_stoker()
-	if g.my_post != "fog":
+			_bow_gunner()
+	if true:
 		_box("eye", Rect2(18, 146, 200, 48), "OLHAR O TANQUE" if g.eye_in else "VOLTAR À MIRA" if g.my_post != "mot" else "VOLTAR AO VISOR", false, AMBER, 26)
 	if g.posts.mot == 0:
-		for i in 3:
-			_box("ord%d" % i, Rect2(18, 204 + i * 50, 126, 44), ["SEGUIR", "PARAR", "RÉ"][i], g.order == i, AMBER, 24)
+		for i in (5 if g.my_post == "fog" else 3):
+			_box("ord%d" % i, Rect2(18, 204 + i * 50, 126, 44), ["SEGUIR", "PARAR", "RÉ", "< VIRAR", "VIRAR >"][i], g.order == i, AMBER, 24)
+	_targets()
 	_marker()
 	if g.hitmark > 0.0 and g.lean >= 1.0:
-		var c := size * Vector2(0.5, 0.47)
+		var c := size * Vector2(0.5, 0.5)
 		var col := RED if g.hitkill else Color(1, 1, 1)
 		col.a = clampf(g.hitmark * 5.0, 0, 1)
 		for a in [0.785, 2.356, 3.927, 5.498]:
@@ -317,8 +348,8 @@ func _subtitles(y: float) -> void:
 	var fs := 31
 	var words := s.split(" ")
 	var lines := [""]
-	# the gunner's buttons sit close to the middle
-	var maxw := size.x * (0.38 if g.my_post == "ati" and g.state == "play" else 0.66)
+	# buttons sit close to the middle
+	var maxw := size.x * (0.38 if g.my_post != "mot" and g.state == "play" else 0.66)
 	for w in words:
 		var tryl: String = (lines[-1] + " " + w).strip_edges()
 		var wide := font.get_string_size(name_ + tryl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -402,19 +433,30 @@ func _lever(n: String, r: Rect2, v: float, label: String) -> void:
 
 
 func _gunner() -> void:
-	var names := ["VAZIO", "PERFURANTE", "EXPLOSIVA"]
-	var ready_ := g.breech > 0
-	_box("fire", Rect2(size.x - 196, size.y - 262, 170, 150), "FOGO", ready_, RED, 46)
-	_txt(Vector2(size.x - 111, size.y - 272), names[g.breech], 26, AMBER if ready_ else RED, 1)
-	_box("ap", Rect2(size.x - 372, size.y - 180, 164, 62), "PERF %d" % g.ap, g.want_shell == 0)
-	_box("he", Rect2(size.x - 372, size.y - 252, 164, 62), "EXPL %d" % g.he, g.want_shell == 1)
-	# the bow gun: hold to fire where the sight points, while it can reach
 	var c := g.combat
-	var low := c.bow_ammo < 30
-	_box("bow", Rect2(size.x - 372, size.y - 354, 164, 92), "METRALHA" if g.bow_ok else "FORA DO ARCO", firing, RED if g.bow_ok else DIM, 32 if g.bow_ok else 23)
-	_box("belt", Rect2(size.x - 372, size.y - 408, 164, 46), "FITA %d" % c.bow_ammo, low, RED if low else AMBER)
-	_bar(Vector2(size.x - 372, size.y - 424), 164, c.bow_heat, "TRAVOU" if c.bow_jam else "CALOR", RED if c.bow_heat > 0.7 or c.bow_jam else AMBER)
+	var mg := g.ati_gun == 1
+	_box("gun0", Rect2(size.x - 372, size.y - 330, 164, 58), "CANHÃO", not mg, AMBER, 28)
+	_box("gun1", Rect2(size.x - 196, size.y - 330, 170, 58), "METRALHA", mg, AMBER, 28)
+	if mg:
+		_mg_panel("ATIRAR", c.mg_ammo, c.mg_heat, c.mg_jam, 30)
+	else:
+		var names := ["", "PERFURANTE", "EXPLOSIVA"]
+		var ready_ := g.breech > 0
+		_box("fire", Rect2(size.x - 196, size.y - 230, 170, 118), "FOGO", ready_, RED, 46)
+		if ready_:
+			_txt(Vector2(size.x - 111, size.y - 240), names[g.breech], 26, AMBER, 1)
+		else:
+			_bar(Vector2(size.x - 196, size.y - 240), 170, g.load_t / Game.LOAD_TIME, "CARREGANDO", RED)
+		_box("ap", Rect2(size.x - 372, size.y - 174, 164, 62), "PERF %d" % g.ap, g.want_shell == 0)
+		_box("he", Rect2(size.x - 372, size.y - 246, 164, 62), "EXPL %d" % g.he, g.want_shell == 1)
 	_stick()
+
+
+## Trigger, belt and barrel heat, the same for every automatic weapon.
+func _mg_panel(label: String, ammo: int, heat: float, jam: bool, low: int) -> void:
+	_box("fire", Rect2(size.x - 196, size.y - 230, 170, 118), label, firing, RED, 40)
+	_box("belt", Rect2(size.x - 372, size.y - 174, 164, 62), "FITA %d" % ammo, ammo < low, RED if ammo < low else AMBER)
+	_bar(Vector2(size.x - 196, size.y - 240), 170, heat, "TRAVOU" if jam else "CALOR", RED if heat > 0.7 or jam else AMBER)
 
 
 func _stick() -> void:
@@ -424,46 +466,62 @@ func _stick() -> void:
 			draw_circle(k.start + stick * 92, 30, Color(AMBER, 0.35))
 
 
+## Periscope, carbine, binoculars, and the word that hurries everyone up.
 func _commander() -> void:
-	_box("fire", Rect2(size.x - 196, size.y - 262, 170, 150), "ATIRAR", firing, RED, 40)
-	_box("belt", Rect2(size.x - 372, size.y - 180, 164, 62), "FITA %d" % g.combat.mg_ammo, g.combat.mg_ammo < 30, RED if g.combat.mg_ammo < 30 else AMBER)
-	_bar(Vector2(size.x - 196, size.y - 280), 170, g.combat.mg_heat, "TRAVOU" if g.combat.mg_jam else "CALOR", RED if g.combat.mg_heat > 0.7 or g.combat.mg_jam else AMBER)
-
-
-## The stoker works with the real objects; tags show what is worth touching.
-func _stoker() -> void:
-	var tags := []
-	if g.held == "":
-		if g.fire_heat < 0.8:
-			tags.append(["coal", "CARVÃO"])
-		if g.breech == 0:
-			tags.append(["rack_ap", "PERFURANTE" + (" (pedida)" if g.want_shell == 0 else "")])
-			tags.append(["rack_he", "EXPLOSIVA" + (" (pedida)" if g.want_shell == 1 else "")])
-	elif g.held == "coal":
-		tags.append(["furnace", "JOGAR NA FORNALHA"])
+	var m := g.cap_mode
+	var hurt: bool = g.cap_wound > 0.0
+	for i in 3:
+		var lab: String = ["PERISCÓPIO", "ARMA", "BINÓCULO"][i]
+		if i > 0 and hurt:
+			lab = "FERIDO %d" % ceili(g.cap_wound)
+		_box("cap%d" % i, Rect2(size.x - 372, size.y - 386 + i * 54, 164, 48), lab, m == i, RED if i > 0 and hurt else AMBER, 26)
+	if g.rally_t > 0.0:
+		_box("rally", Rect2(size.x - 196, size.y - 386, 170, 102), "RITMO %d" % ceili(g.rally_t), true, AMBER, 32)
+	elif g.rally_cd > 0.0:
+		_box("rally", Rect2(size.x - 196, size.y - 386, 170, 102), "%d s" % ceili(g.rally_cd), false, DIM, 32)
 	else:
-		tags.append(["breech", "CARREGAR"])
+		_box("rally", Rect2(size.x - 196, size.y - 386, 170, 102), "COMANDO", false, AMBER, 32)
+	match m:
+		1:
+			var c := g.combat
+			_box("fire", Rect2(size.x - 196, size.y - 230, 170, 118), "ATIRAR", firing, RED, 40)
+			_box("belt", Rect2(size.x - 372, size.y - 174, 164, 62), "RECARGA" if c.clip_t > 0.0 else "PENTE %d" % c.clip, c.clip < 3, RED if c.clip < 3 else AMBER)
+		2:
+			_box("spot", Rect2(size.x - 196, size.y - 230, 170, 118), "MARCAR", false, RED, 40)
+	if m > 0 and g.cap_peril > 0.05:
+		_bar(Vector2(size.x * 0.5 - 110, size.y * 0.70), 220, g.cap_peril, "ELES VÃO TE PEGAR", RED)
+
+
+## The bow gun, plus the fire and the valves she looks after from her seat.
+func _bow_gunner() -> void:
+	var c := g.combat
+	_mg_panel("ATIRAR", c.bow_ammo, c.bow_heat, c.bow_jam, 30)
+	var y := size.y - 330.0
+	_box("do_coal", Rect2(size.x - 372, size.y - 246, 164, 62), "CARVÃO", g.fire_heat < 0.55, RED if g.fire_heat < 0.4 else AMBER)
 	for i in g.leaks.size():
 		if g.leaks[i]:
-			tags.append(["leak%d" % i, "FECHAR VÁLVULA"])
-	var fwd := -g.cam.global_basis.z
-	var edge := 0
-	for t in tags:
-		var p: Vector3 = g.inner.ctl[t[0]].global_position
-		var v := p - g.cam.global_position
-		var s := Vector2.ZERO
-		if v.normalized().dot(fwd) > 0.45:
-			s = g.cam.unproject_position(p) * size / Vector2(g.view[1].size)
-		if s != Vector2.ZERO and Rect2(90, 170, size.x - 180, size.y - 280).has_point(s):
-			_box("do_" + t[0], Rect2(s - Vector2(96, 24), Vector2(192, 48)), t[1], true, AMBER, 23)
-		else:
-			# out of view: a tab on the side to turn towards
-			var side := v.normalized().dot(g.cam.global_basis.x)
-			var x := size.x - 226.0 if side > 0 else 16.0
-			_box("do_" + t[0], Rect2(x, 380 + edge * 56, 210, 48), ("%s >" if side > 0 else "< %s") % t[1], false, AMBER, 22)
-			edge += 1
-	var hands := {"": "Mãos livres", "coal": "Pá cheia de carvão", "AP": "Projétil perfurante", "HE": "Projétil explosivo"}
-	_txt(Vector2(size.x * 0.5, size.y - 24), hands[g.held], 28, AMBER, 1)
+			_box("do_leak%d" % i, Rect2(size.x - 372, y, 346, 58), "FECHAR VAZAMENTO", true, RED, 28)
+			y -= 66
+
+
+## Red brackets on whatever the captain has marked.
+func _targets() -> void:
+	if g.lean < 1.0:
+		return
+	for id in g.combat.marked:
+		var e: Dictionary = g.combat.enemies.get(id, {})
+		if e.is_empty() or e.state == Combat.DEAD:
+			continue
+		var p: Vector3 = Combat.eye_of(e) if e.type == Combat.WALKER else e.pos + Vector3(0, 1.2, 0)
+		if g.cam.is_position_behind(p):
+			continue
+		var s := g.cam.unproject_position(p) * size / Vector2(g.view[1].size)
+		if not Rect2(Vector2(60, 60), size - Vector2(120, 160)).has_point(s):
+			continue
+		for a in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			var q: Vector2 = s + a * 26
+			draw_line(q, q - Vector2(a.x * 14, 0), RED, 3)
+			draw_line(q, q - Vector2(0, a.y * 14), RED, 3)
 
 
 ## Bearing to the next corner, on the compass line.

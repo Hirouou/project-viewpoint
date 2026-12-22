@@ -11,7 +11,7 @@ const SHOTS := {
 	"city": [5.0, 1.0, "dawn"], "beacon": [4.0, 1.0, "night"],
 	"camp": [5.0, 1.0, "camp"], "smoker": [2.5, 1.0, "camp"], "ana": [2.5, 1.0, "camp"], "stinger": [7.0, 1.0, "camp"],
 	"furnace": [2.0, 0.5, "dawn"], "wheels": [2.0, 1.0, "dawn"], "roll": [3.0, 2.0, "dawn"],
-	"seat": [4.0, 0.5, "grey"], "scan": [4.0, 1.0, "fog"], "listen": [3.0, 0.5, "fog"], "lurk": [2.5, 0.5, "night"], "pounce": [0.625, 0.2, "night"],
+	"seat": [4.0, 0.5, "grey"], "scan": [4.0, 1.0, "dusk"], "listen": [3.0, 0.5, "fog"], "lurk": [2.5, 0.5, "night"], "pounce": [0.625, 0.2, "night"],
 	"mgside": [2.0, 1.0, "night"], "mgpov": [2.0, 1.5, "dusk"], "load": [1.0, 0.5, "dusk"], "cannon": [1.5, 1.0, "dusk"], "gunheap": [1.5, 1.0, "dusk"],
 	"cling": [1.5, 1.0, "night"], "hit": [1.5, 0.5, "dusk"], "pack": [1.0, 1.0, "red"],
 	"giant": [5.0, 1.5, "red"], "aim": [2.0, 1.0, "red"], "struck": [2.0, 0.5, "red"], "faces": [2.0, 0.5, "red"], "beam": [2.0, 0.6, "red"], "burn": [1.5, 0.5, "red"], "again": [1.5, 0.5, "red"],
@@ -218,6 +218,10 @@ class Reel extends Game:
 		shake = 0.0
 		flick = 0.0
 		breech = 1
+		load_t = 0.0
+		cap_mode = 0
+		ati_gun = 0
+		bow_pitch = 0.0
 		lean = 0.0
 		look_yaw = 0.0
 		look_pitch = 0.0
@@ -301,13 +305,13 @@ class Reel extends Game:
 		turret_yaw = lerp_angle(turret_yaw, atan2(-v.x, -v.z) - tank_yaw, k)
 		gun_pitch = lerpf(gun_pitch, atan2(v.y, Vector2(v.x, v.z).length()), k)
 
+	## Lay the cannon, and the machine gun riding on it, and fire the latter.
 	func mg_at(p: Vector3) -> void:
-		var from := tank_pos + Vector3(-0.1, 3.4, 0)
-		var v: Vector3 = p - from
-		peri_yaw = lerp_angle(peri_yaw, atan2(-v.x, -v.z), 0.25)
-		peri_pitch = lerpf(peri_pitch, atan2(v.y, Vector2(v.x, v.z).length()), 0.25)
+		ati_gun = 1
+		aim(p, 0.25)
 		combat.mg_heat = 0.2
-		combat.fire_mg(from, Basis.from_euler(Vector3(peri_pitch, peri_yaw, 0)) * Vector3.FORWARD)
+		var m := ext.mg_muzzle.global_position
+		combat.fire_mg(m, (p - m).normalized())
 
 	func nearest() -> Vector3:
 		var b := Vector3(18, 1, -30)
@@ -385,17 +389,8 @@ class Reel extends Game:
 				look(Vector3(15.6, 1.3, 12 - t * 0.5), Vector3(18.5, 6.0, -40), 48)
 				view[0].material.set_shader_parameter("exposure", 1.5)
 			"furnace":
-				if first:
-					fire_heat = 0.5
-					breech = 1
-					avatars.fog.position = Vector3(1.02, 0, 1.18)
-					avatars.fog.target_pos = avatars.fog.position
-					avatars.fog.rotation.y = PI
-				if t < 2.5:
-					_job = "burn"
-					_job_t = clampf(t, 0.0, 1.3)
-				if avatars.fog.held.get_child_count() == 0:
-					avatars.fog.set_held("coal")
+				breech = 1
+				fire_heat = lerpf(0.35, 1.0, smoothstep(0.0, 1.0, t))
 				look(I + Vector3(-0.35 + t * 0.05, 1.62, 0.82), I + Vector3(0.95, 1.18, 1.55), 62, true)
 				fill.position = Vector3(0.75, 1.55, 0.75)
 				fill.light_color = Color(1.0, 0.48, 0.16)
@@ -424,11 +419,22 @@ class Reel extends Game:
 				lean = 1.0
 				eye_in = true
 				pov = true
-				peri_yaw = 0.38 - 0.62 * smoothstep(0.0, 3.4, t)
-				peri_pitch = 0.02
+				cap_mode = 2
+				peri_yaw = 0.16 - 0.24 * smoothstep(1.4, 3.6, t)
+				peri_pitch = -0.055
+				if t < 1.4:
+					# the captain, out in the cold with his glasses up
+					pov = false
+					my_post = "fog"
+					optic.mode = ""
+					peri_pitch = 0.0
+					var hp: Vector3 = ext.cam_hatch.global_position
+					look(hp + Vector3(-1.5 + 0.12 * t, 0.12, -2.1), hp + Vector3(0.05, -0.22, 0), 34)
+					light(hp + Vector3(-1.8, 0.9, -1.6), Color(1.0, 0.70, 0.42), 1.8)
 				if first:
-					beast(Vector3(16.0, 0, -22), 0, Combat.LURK)
-					beast(Vector3(21.4, 0, -30), 0, Combat.LURK)
+					beast(Vector3(16.6, 0, -24), 0, Combat.LURK)
+					beast(Vector3(18.6, 0, -31), 0, Combat.LURK)
+					beast(Vector3(17.4, 0, -36), 1, Combat.LURK)
 				if t > 2.6:
 					for e in combat.enemies.values():
 						e.state = Combat.RUN
@@ -477,7 +483,6 @@ class Reel extends Game:
 						beast(Vector3(14.5 + fmod(i * 3.1, 7.0), 0, -22 - i * 3.0), [0, 0, 0, 2][i % 4])
 				run_beasts(5.0, dt)
 				drive(1.4, dt)
-				turret_yaw = 0.35 if name_ == "mgside" else 0.0
 				if t > -0.4 and name_ != "bow":
 					mg_at(nearest())
 				elif t > -0.4:
@@ -497,7 +502,7 @@ class Reel extends Game:
 				if name_ != "bow":
 					light(tank_pos + Vector3(-5, 5, 4), Color(0.55, 0.66, 0.95), 2.5)
 			"mgpov":
-				my_post = "cap"
+				my_post = "ati"
 				lean = 1.0
 				eye_in = true
 				pov = true
@@ -510,11 +515,11 @@ class Reel extends Game:
 					mg_at(nearest())
 			"load":
 				breech = 0
-				_at_breech = true
+				state = "play"
+				load_t = LOAD_TIME * (0.55 + 0.1 * t)
 				if first:
-					avatars.fog.position = Vector3(0.42, 0, 1.40)
-					avatars.fog.target_pos = avatars.fog.position
-				look(I + Vector3(-0.50, 1.72, 0.62 + 0.08 * t), I + Vector3(0.42, 1.38, 0.98), 64, true)
+					avatars.ati.rotation.y = 1.35
+				look(I + Vector3(0.62 - 0.05 * t, 2.12, 1.25), I + Vector3(1.12, 1.62, 0.0), 60, true)
 				fill.position = Vector3(-0.1, 1.9, 0.5)
 				fill.light_color = Color(1.0, 0.62, 0.34)
 				fill.light_energy = 0.32
@@ -547,8 +552,14 @@ class Reel extends Game:
 					for i in 5:
 						var e := beast(tank_pos, [0, 0, 2, 0, 0][i], Combat.CLING)
 						e.slot = i
+				# the captain up in his hatch, picking them off his own armour
+				cap_mode = 1
 				yaw_rate = 0.32
 				tank_yaw += yaw_rate * dt
+				peri_yaw = tank_yaw + (0.9 if t < 0.7 else -0.7)
+				peri_pitch = -0.5
+				if t > 0.0:
+					combat.fire_rifle(ext.cam_hatch.global_position, -ext.cam_hatch.global_basis.z)
 				drive(1.0, dt)
 				for e in combat.enemies.values():
 					var s: Vector3 = Combat.SLOTS[e.slot]
@@ -563,11 +574,11 @@ class Reel extends Game:
 				my_post = "ati"
 				drive(0.8, dt)
 				if at("h", 0.25):
-					hull_damage(14.0, true, tank_pos + Vector3(12, 0, -4))
+					hull_damage(14.0, true, tank_pos + Vector3(-12, 0, -4))
 				if at("h2", 1.0):
-					hull_damage(9.0, true, tank_pos + Vector3(10, 0, 9))
+					hull_damage(9.0, true, tank_pos + Vector3(-10, 0, 9))
 				hull = 58
-				section(t, -1.0, 0.1, 0.1, 21)
+				section(t, 1.0, -0.35, -0.35, 23)
 			"pack":
 				if first:
 					ext.visible = false

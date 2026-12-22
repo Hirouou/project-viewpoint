@@ -7,12 +7,14 @@ signal over(won: bool)
 
 const SHELL_V := 95.0
 const POSTS := ["mot", "ati", "cap", "fog"]
-const SEAT := {"mot": "driver", "ati": "gunner", "cap": "commander"}
-const OPTIC := {"mot": "visor", "ati": "scope", "cap": "peri"}
-const EYE_CTL := {"mot": "visor", "ati": "scope", "cap": "periscope"}
-const STAND := {"mot": TankInt.SEATS.driver.pos, "ati": TankInt.SEATS.gunner.pos, "cap": TankInt.SEATS.commander.pos, "fog": TankInt.SEATS.loader.pos}
+const SEAT := {"mot": "driver", "ati": "gunner", "cap": "commander", "fog": "bow"}
+const EYE_CTL := {"mot": "visor", "ati": "scope", "cap": "periscope", "fog": "bow_mg"}
+const LOAD_TIME := 4.2
+const RALLY := 15.0
+const RALLY_WAIT := 50.0
+const STAND := {"mot": TankInt.SEATS.driver.pos, "ati": TankInt.SEATS.gunner.pos, "cap": TankInt.SEATS.commander.pos, "fog": TankInt.SEATS.bow.pos}
 ## Where the close-up camera sits for each post.
-const FACE := {"mot": Vector3(-0.86, 1.36, -2.78), "ati": Vector3(0.98, 1.68, -1.86), "cap": Vector3(-0.74, 2.70, 1.16), "fog": Vector3(-0.42, 1.72, 0.70)}
+const FACE := {"mot": Vector3(-0.86, 1.36, -2.78), "ati": Vector3(1.74, 2.06, -0.74), "cap": Vector3(-0.74, 2.70, 1.16), "fog": Vector3(1.98, 1.38, -2.74)}
 
 var story: Dictionary
 var data: Dictionary
@@ -51,9 +53,17 @@ var input_l := 0.0
 var input_r := 0.0
 var in_trav := 0.0
 var in_elev := 0.0
-var mg_hold := false
+var mg_hold := false  # the gun on top of the cannon
 var bow_hold := false
-var bow_ok := false  # sight inside the bow gun's arc
+var bow_pitch := 0.0  # the bow gun only tips; the driver turns it
+var ati_gun := 0  # the gunner's eye: 0 cannon, 1 machine gun
+var load_t := 0.0  # how far the next round has got
+var cap_mode := 0  # 0 periscope, 1 out with the carbine, 2 out with binoculars
+var cap_fire := false
+var cap_wound := 0.0  # seconds before the captain can go out again
+var cap_peril := 0.0
+var rally_t := 0.0
+var rally_cd := 0.0
 var goal := Vector2.INF
 var hold_left := 0.0
 var marks := []
@@ -66,7 +76,6 @@ var eye_in := true  # wants to be at the sight
 var lean := 0.0  # 0 sitting back .. 1 eye on glass
 var look_yaw := 0.0
 var look_pitch := 0.0
-var held := ""  # stoker's hands: "", coal, AP, HE
 var state := "load"  # load, cut, play, down, done
 var objective := ""
 var notice := ""
@@ -263,8 +272,7 @@ func _on_event(what: String, a: Array) -> void:
 				lean = 0.0
 				look_yaw = 0.0
 				look_pitch = 0.0
-				held = ""
-				eye_in = mine != "fog"
+				eye_in = true
 			_seat_avatars(true)
 		"hit":
 			_feel_hit(a[0], a[1], a[2])
@@ -315,14 +323,17 @@ func _react(what: String, a: Array) -> void:
 		near = clampf(1.0 - a[0].distance_to(tank_pos) / 60.0, 0.0, 1.0)
 	match what:
 		"mg":
-			var mine := "ati" if a[2] == 1 else "cap"
+			var mine: String = ["ati", "fog", "cap"][a[2]]
+			var muzzle: Node3D = [ext.mg_muzzle, ext.bow_muzzle, ext.rifle_muzzle][a[2]]
 			if a[2] == 1:
 				ext.bow_kick()
-				inner.bow_in.position.z = -2.38
-			else:
+				inner.bow_in.position.z = TankInt.BOW_Z + 0.04
+			elif a[2] == 0:
 				ext.mg_kick()
-			Fx.tracer(combat, (ext.bow_muzzle if a[2] == 1 else ext.mg_muzzle).global_position, a[0])
-			Sfx.play("mg", 0.55 if my_post == mine else 0.3, 0.86 if a[2] == 1 else 1.0)
+			else:
+				ext.rifle_kick()
+			Fx.tracer(combat, muzzle.global_position, a[0])
+			Sfx.play("mg", 0.55 if my_post == mine else 0.3, [1.0, 0.86, 1.35][a[2]])
 			if a[1] != 1:
 				Fx.sparks(combat, a[0], 5)
 			if my_post == mine:
@@ -332,6 +343,12 @@ func _react(what: String, a: Array) -> void:
 					hitkill = false
 		"mg_belt":
 			Sfx.play("mg_belt", 0.9)
+		"clip":
+			Sfx.play("mg_belt", 0.6, 1.4)
+		"hatch":
+			Sfx.play("breech", 0.6, 0.8)
+		"rally":
+			Sfx.play("radio", 0.6)
 		"mg_jam", "bow_jam":
 			Sfx.play("hiss", 0.5)
 		"shell":
@@ -345,7 +362,7 @@ func _react(what: String, a: Array) -> void:
 				hitmark = 0.4
 				hitkill = false
 		"enemy_die":
-			if my_post in ["ati", "cap"]:
+			if my_post != "mot":
 				hitmark = 0.5
 				hitkill = true
 		"boom":
@@ -395,9 +412,10 @@ func _talk_about(what: String, a: Array) -> void:
 			bark("squish", 0.8, 14.0)
 		"mg_jam":
 			bark("mgjam", 1.0, 20.0)
+		"bow_jam":
+			bark("bowjam", 1.0, 20.0)
 		"mg_belt":
-			if a.is_empty():
-				bark("belt", 0.8, 20.0)
+			bark("belt" if a.is_empty() else "bowbelt", 0.8, 20.0)
 		"howl":
 			bark("howl", 1.0, 25.0)
 		"toll":
@@ -421,6 +439,8 @@ func hull_damage(amount: float, loud: bool, from := Vector3.INF) -> void:
 		var v := from - tank_pos
 		ang = angle_difference(tank_yaw, atan2(-v.x, -v.z))
 	if loud:
+		if cap_mode > 0 and amount > 4.0:
+			_wound_captain()
 		event("hit", [ang, amount, 0])
 		bark("hull", 0.8, 7.0, true)
 		if amount > 4.0 and randf() < 0.4:
@@ -433,6 +453,16 @@ func hull_damage(amount: float, loud: bool, from := Vector3.INF) -> void:
 			bark("beam", 1.0, 8.0, true)
 	if hull < 28.0:
 		bark("low", 1.0, 22.0)
+
+
+## Caught outside: he drops back in and stays there for a while.
+func _wound_captain() -> void:
+	cap_mode = 0
+	cap_wound = 12.0
+	cap_peril = 0.0
+	event("hatch", [0])
+	event("notice", ["CAPITÃO FERIDO"])
+	bark("capwound", 1.0, 5.0, true)
 
 
 func tank_hit(p: Vector3) -> void:
@@ -518,7 +548,7 @@ func ready_to_start() -> void:
 			p[w] = id
 	for id in Net.players:
 		if not id in p.values():
-			for w in ["ati", "mot", "cap", "fog"]:
+			for w in ["ati", "mot", "fog", "cap"]:
 				if p[w] == 0:
 					p[w] = id
 					break
@@ -567,39 +597,109 @@ func _do(id: int, what: String, arg) -> void:
 				in_elev = 0.0
 				mg_hold = false
 				bow_hold = false
+				cap_fire = false
 				event("posts", [p])
 		"fire":
-			if post == "ati":
+			if post == "ati" and ati_gun == 0:
 				if breech == 0:
-					event("notice", ["CANHÃO VAZIO"])
+					event("notice", ["CARREGANDO"])
 				else:
 					fire()
 		"order":
 			if not manned("mot"):
-				crew.order = clampi(int(arg), 0, 2)
-				var who: Array = [["cap", "!Beto, segue em frente!"], ["cap", "!Beto, para o tanque!"], ["cap", "!Beto, dá ré!"]][crew.order]
+				crew.order = clampi(int(arg), 0, 4)
+				var who: Array = [["cap", "!Beto, segue em frente!"], ["cap", "!Beto, para o tanque!"], ["cap", "!Beto, dá ré!"], ["cap", "!Beto, vira pra esquerda!"], ["cap", "!Beto, vira pra direita!"]][crew.order]
 				event("bark", [who[0], who[1], true])
 				order = crew.order
 		"want":
 			if post == "ati":
 				want_shell = clampi(int(arg), 0, 1)
+		"gun":
+			if post == "ati":
+				ati_gun = clampi(int(arg), 0, 1)
+				mg_hold = false
 		"belt":
-			if post == "cap" and combat.mg_ammo < Combat.MG_BELT:
+			if post == "ati" and combat.mg_ammo < Combat.MG_BELT:
 				combat.load_belt()
-			elif post == "ati" and combat.bow_ammo < Combat.BOW_BELT:
+			elif post == "fog" and combat.bow_ammo < Combat.BOW_BELT:
 				combat.load_bow()
+			elif post == "cap" and combat.clip < Combat.CLIP and combat.clip_t <= 0.0:
+				combat.clip_t = 1.9
+				event("clip", [])
+		"hatch":
+			if post == "cap":
+				go_out(clampi(int(arg), 0, 2))
+		"spot":
+			if post == "cap" and cap_mode == 2:
+				spot()
+		"rally":
+			if post == "cap":
+				rally()
 		"mark":
 			if post == "cap" and arg is Vector2:
 				marks = [[arg.x, arg.y]]
 		"coal":
 			if post == "fog":
 				add_coal()
-		"load":
-			if post == "fog":
-				load_shell(clampi(int(arg), 1, 2))
 		"leak":
 			if post == "fog" and int(arg) >= 0 and int(arg) < leaks.size():
 				fix_leak(int(arg))
+
+
+## The captain opens the hatch, or comes back in.
+func go_out(mode: int) -> void:
+	if mode == cap_mode:
+		return
+	if mode > 0 and cap_wound > 0.0:
+		event("notice", ["FERIDO: ESPERE %d s" % ceili(cap_wound)])
+		return
+	if (mode > 0) != (cap_mode > 0):
+		event("hatch", [mode])
+		if mode > 0:
+			bark("hatch", 0.7, 25.0)
+	cap_mode = mode
+	cap_fire = false
+	cap_peril = 0.0
+	peri_pitch = clampf(peri_pitch, -0.5, 0.45)
+
+
+## Whatever the binoculars are on becomes a target for the whole crew.
+func spot() -> void:
+	var o: Vector3 = ext.cam_hatch.global_position
+	var d := Basis.from_euler(Vector3(peri_pitch, peri_yaw, 0)) * Vector3.FORWARD
+	var best := 0
+	var ba := 0.10
+	for id in combat.enemies:
+		var e: Dictionary = combat.enemies[id]
+		if e.state == Combat.DEAD or combat.marked.has(id):
+			continue
+		var c := Combat.eye_of(e) if e.type == Combat.WALKER else e.pos as Vector3 + Vector3(0, 1.4, 0)
+		if c.distance_to(o) > 190.0 or not City.sees(Vector2(o.x, o.z), Vector2(e.pos.x, e.pos.z)):
+			continue
+		var ang := d.angle_to(c - o)
+		if ang < ba:
+			ba = ang
+			best = id
+	if best == 0:
+		event("notice", ["NADA PARA MARCAR"])
+		return
+	mark_enemy(best)
+
+
+func mark_enemy(id: int) -> void:
+	combat.marked[id] = 25.0
+	event("notice", ["ALVO MARCADO"])
+	bark("mark", 0.9, 9.0)
+
+
+func rally() -> void:
+	if rally_cd > 0.0:
+		return
+	rally_t = RALLY
+	rally_cd = RALLY_WAIT
+	event("rally", [])
+	event("notice", ["NO MEU COMANDO"])
+	bark("rally", 1.0, 1.0, true)
 
 
 @rpc("any_peer", "unreliable_ordered")
@@ -616,14 +716,17 @@ func _take_input(post: String, a: Array) -> void:
 		"ati":
 			in_trav = clampf(float(a[0]), -1, 1)
 			in_elev = clampf(float(a[1]), -1, 1)
+			mg_hold = float(a[2]) > 0.5 and ati_gun == 1
+		"fog":
+			bow_pitch = clampf(float(a[1]), -0.16, 0.26)
 			bow_hold = float(a[2]) > 0.5
 		"cap":
 			peri_yaw = float(a[0])
-			peri_pitch = clampf(float(a[1]), -0.5, 0.45)
-			mg_hold = float(a[2]) > 0.5
+			peri_pitch = clampf(float(a[1]), -1.15 if cap_mode > 0 else -0.5, 0.6)
+			cap_fire = float(a[2]) > 0.5
 
 
-## Tapping things inside the hull with the stoker's hands.
+## Tapping things inside the hull.
 func tap_inside(screen: Vector2) -> void:
 	if lean > 0.05 or state != "play":
 		return
@@ -645,29 +748,25 @@ func use(c: String) -> void:
 			act("post", "ati")
 		"seat_commander":
 			act("post", "cap")
-		"visor", "scope", "periscope", "mg_trigger":
-			if EYE_CTL.get(my_post, "") == c or c == "mg_trigger" and my_post == "cap":
+		"seat_bow":
+			act("post", "fog")
+		"visor", "scope", "periscope", "bow_mg":
+			if EYE_CTL[my_post] == c:
 				eye_in = true
-		"mg_belt", "bow_mg":
-			act("belt")
+		"coax":
+			if my_post == "ati":
+				act("gun", 1)
+				eye_in = true
+		"hatch":
+			if my_post == "cap":
+				act("hatch", 1)
+				eye_in = true
 		"trigger":
 			act("fire")
-	if my_post != "fog":
-		return
-	if c == "coal":
-		held = "coal"
-		Sfx.play("shovel", 0.5, 1.2)
-	elif c == "furnace" and held == "coal":
-		held = ""
-		act("coal")
-	elif c == "rack_ap" or c == "rack_he":
-		held = "AP" if c == "rack_ap" else "HE"
-		Sfx.play("shell_load", 0.6)
-	elif c == "breech" and held in ["AP", "HE"]:
-		if breech == 0:
-			act("load", 1 if held == "AP" else 2)
-			held = ""
-	elif c.begins_with("leak"):
+		"coal":
+			if my_post == "fog":
+				act("coal")
+	if c.begins_with("leak") and my_post == "fog":
 		act("leak", int(c.trim_prefix("leak")))
 
 
@@ -724,6 +823,9 @@ func host_step(dt: float) -> void:
 			combat.mg_heat = 0.0
 			combat.bow_ammo = Combat.BOW_BELT
 			combat.bow_heat = 0.0
+			combat.marked.clear()
+			cap_mode = 0
+			cap_wound = 0.0
 			event("retry", [])
 			mission.restart()
 			event("objective", [mission.text])
@@ -738,21 +840,17 @@ func host_step(dt: float) -> void:
 			input_r = 0.0
 			mg_hold = false
 			bow_hold = false
+			cap_fire = false
 			event("posts", [q])
 			event("notice", ["A tripulação assumiu o posto vago"])
 	if hud:
 		_take_input(_post_of(1), hud.controls())
 	crew.update(dt)
 	_drive(dt)
-	turret_yaw = wrapf(turret_yaw + signf(in_trav) * pow(absf(in_trav), 1.6) * 0.62 * dt, -PI, PI)
+	turret_yaw = wrapf(turret_yaw + signf(in_trav) * pow(absf(in_trav), 1.6) * (1.0 if ati_gun == 1 else 0.68) * dt, -PI, PI)
 	gun_pitch = clampf(gun_pitch + signf(in_elev) * pow(absf(in_elev), 1.6) * 0.34 * dt, -0.12, 0.42)
 	_place_ext(dt)
-	if mg_hold:
-		var d := Basis.from_euler(Vector3(peri_pitch, peri_yaw, 0)) * Vector3.FORWARD
-		var muzzle: Vector3 = ext.mg_muzzle.global_position
-		combat.fire_mg(muzzle, (ext.cam_peri.global_position + d * 45.0 - muzzle).normalized())
-	if bow_hold and bow_ok:
-		combat.fire_bow(ext.bow_muzzle.global_position, -ext.bow.global_basis.z)
+	_guns(dt)
 	# steam
 	fire_heat = maxf(0.05, fire_heat - dt * 0.011)
 	var lost := 0
@@ -775,8 +873,43 @@ func host_step(dt: float) -> void:
 		event("down", [])
 
 
+func _guns(dt: float) -> void:
+	rally_t -= dt
+	rally_cd -= dt
+	cap_wound -= dt
+	if mg_hold and ati_gun == 1:
+		var m: Vector3 = ext.mg_muzzle.global_position
+		var c: Transform3D = ext.cam_mg.global_transform
+		combat.fire_mg(m, (c.origin - c.basis.z * 50.0 - m).normalized())
+	if bow_hold:
+		var m: Vector3 = ext.bow_muzzle.global_position
+		var c: Transform3D = ext.cam_bow.global_transform
+		combat.fire_bow(m, (c.origin - c.basis.z * 40.0 - m).normalized())
+	if cap_fire and cap_mode == 1:
+		var c: Transform3D = ext.cam_hatch.global_transform
+		# from the eye, so that something right on the armour can be hit
+		combat.fire_rifle(c.origin, -c.basis.z)
+	# the gunner feeds the cannon himself, breech at his elbow
+	if breech == 0:
+		load_t += dt * (1.7 if rally_t > 0.0 else 1.0) * (0.75 if ati_gun == 1 else 1.0)
+		if load_t >= LOAD_TIME:
+			load_t = 0.0
+			load_shell(want_shell + 1)
+	else:
+		load_t = 0.0
+	# claws on the armour reach whoever is standing in the hatch
+	if cap_mode > 0:
+		var near := 0
+		for e in combat.enemies.values():
+			if e.type == Combat.CREATURE and e.state == Combat.CLING:
+				near += 1
+		cap_peril = clampf(cap_peril + dt * (0.09 * near if near > 0 else -0.4), 0.0, 1.0)
+		if cap_peril >= 1.0:
+			_wound_captain()
+
+
 func _drive(dt: float) -> void:
-	var power := clampf(pressure * 1.6, 0.25, 1.0)
+	var power := clampf(pressure * 1.6, 0.25, 1.0) * (1.2 if rally_t > 0.0 else 1.0)
 	var want := (input_l + input_r) * 0.5 * 5.2 * power
 	if want < 0.0:
 		want *= 0.7
@@ -832,7 +965,7 @@ func _pack_state() -> Array:
 	var bits := 0
 	for i in leaks.size():
 		bits |= int(leaks[i]) << i
-	return [tank_pos.x, tank_pos.z, tank_yaw, tank_speed, yaw_rate, turret_yaw, gun_pitch, peri_yaw, peri_pitch, pressure, fire_heat, hull, breech, ap, he, combat.mg_ammo, combat.mg_heat, combat.mg_jam, bits, want_shell, goal, hold_left, input_l, input_r, order, combat.bow_ammo, combat.bow_heat, combat.bow_jam]
+	return [tank_pos.x, tank_pos.z, tank_yaw, tank_speed, yaw_rate, turret_yaw, gun_pitch, peri_yaw, peri_pitch, pressure, fire_heat, hull, breech, ap, he, combat.mg_ammo, combat.mg_heat, combat.mg_jam, bits, want_shell, goal, hold_left, input_l, input_r, order, combat.bow_ammo, combat.bow_heat, combat.bow_jam, ati_gun, load_t, cap_mode, cap_wound, cap_peril, rally_t, rally_cd, bow_pitch, combat.clip, combat.clip_t, combat.marked.keys()]
 
 
 @rpc("authority", "unreliable_ordered")
@@ -869,6 +1002,20 @@ func _snap(a: Array, foes: Array) -> void:
 	combat.bow_ammo = a[25]
 	combat.bow_heat = a[26]
 	combat.bow_jam = a[27]
+	ati_gun = a[28]
+	load_t = a[29]
+	cap_mode = a[30]
+	cap_wound = a[31]
+	cap_peril = a[32]
+	rally_t = a[33]
+	rally_cd = a[34]
+	if my_post != "fog":
+		bow_pitch = lerpf(bow_pitch, a[35], 0.6)
+	combat.clip = a[36]
+	combat.clip_t = a[37]
+	combat.marked.clear()
+	for id in a[38]:
+		combat.marked[id] = 1.0
 	combat.apply_snapshot(foes)
 
 
@@ -878,9 +1025,8 @@ func _place_ext(dt: float) -> void:
 	ext.position = tank_pos + Vector3(0, 0.03 * sin(_t * 9.0) * rough, 0)
 	ext.rotation = Vector3(0.010 * sin(_t * 5.3) * rough, tank_yaw, 0.012 * sin(_t * 4.1) * rough)
 	ext.animate(tank_speed, yaw_rate, turret_yaw, gun_pitch, peri_yaw - tank_yaw - turret_yaw, absf(input_l + input_r) * 0.5, dt, peri_pitch)
-	# the bow gun converges on whatever the sight is laid on
-	var sight := ext.cam_scope.global_transform
-	bow_ok = ext.aim_bow(sight.origin - sight.basis.z * 32.0)
+	ext.bow.rotation.x = bow_pitch
+	ext.hatch(cap_mode, my_post == "cap" and state != "cut", dt)
 
 
 func _draw_world(dt: float) -> void:
@@ -898,9 +1044,8 @@ func _cabin(dt: float) -> void:
 	inner.lever_l.rotation.x = lerpf(inner.lever_l.rotation.x, -input_l * 0.5, 1.0 - exp(-10.0 * dt))
 	inner.lever_r.rotation.x = lerpf(inner.lever_r.rotation.x, -input_r * 0.5, 1.0 - exp(-10.0 * dt))
 	inner.peri_tube.rotation.y = wrapf(peri_yaw - tank_yaw, -PI, PI)
-	inner.mg_trigger.rotation.x = 0.35 if mg_hold else 0.0
-	inner.bow_in.rotation = ext.bow.rotation * 0.6
-	inner.bow_in.position.z = lerpf(inner.bow_in.position.z, -2.42, 1.0 - exp(-30.0 * dt))
+	inner.bow_in.rotation.x = bow_pitch
+	inner.bow_in.position.z = lerpf(inner.bow_in.position.z, TankInt.BOW_Z, 1.0 - exp(-30.0 * dt))
 	var shiver := shake * 0.5 * sin(_t * 70.0)
 	var vals := {"drv_pressure": pressure, "drv_speed": absf(tank_speed) / 6.0, "drv_hull": hull / 100.0, "boiler": pressure, "mg_heat": combat.mg_heat, "bow_heat": combat.bow_heat, "bearing": fposmod(-turret_yaw, TAU) / TAU}
 	for n in vals:
@@ -919,7 +1064,7 @@ func _cabin(dt: float) -> void:
 	inner.lamps.drv_sig_right.visible = turn != Vector2.INF and d <= -0.4
 	inner.breech_shell.visible = breech > 0
 	inner.ammo_label.text = "PERF %02d EXPL %02d" % [ap, he]
-	inner.furnace_door.rotation.y = PI + (1.5 if my_post == "fog" or fire_heat < 0.5 else 0.7)
+	inner.furnace_door.rotation.y = PI + (1.5 if fire_heat < 0.5 else 0.7)
 	for i in leaks.size():
 		inner.leak_fx[i].emitting = leaks[i]
 	# lamps gutter after a hit
@@ -943,101 +1088,63 @@ func _cabin(dt: float) -> void:
 		av.body.rotation.z = shake * 0.22 * sin(_t * 23.0 + av.position.z * 3.0)
 
 var _last_turn := Vector2.INF
-var _job := ""
 var close_on := ""  # whose face the camera is on this frame
-var _job_t := 0.0
-var _at_breech := false
 
 
-## Everybody's hands on their own controls, and the loader on the move.
-func _work(dt: float) -> void:
+## Everybody's hands on their own controls.
+func _work(_dt: float) -> void:
 	if avatars.is_empty():
 		return
 	var back := inner.global_transform.affine_inverse()
 	var on := func(n: Node3D, p: Vector3) -> Vector3: return back * (n.global_transform * p)
 	avatars.mot.hands = [on.call(inner.lever_l, Vector3(0, 0.70, 0.03)), on.call(inner.lever_r, Vector3(0, 0.70, 0.03))]
-	var right: Vector3 = on.call(inner.bow_in, Vector3(0, -0.08, 0.60)) if bow_hold else on.call(inner.wheel_elev, Vector3(0.18, 0, 0.09))
-	avatars.ati.hands = [on.call(inner.wheel_trav, Vector3(0.215, 0, 0.09)), right]
-	avatars.cap.hands = [on.call(inner.peri_tube, Vector3(-0.25, -0.2, 0.03)), on.call(inner.peri_tube, Vector3(0.25, -0.2, 0.03))]
-	if close_on == "cap":
+	avatars.fog.hands = [on.call(inner.bow_in, Vector3(-0.09, -0.02, 0.42)), on.call(inner.bow_in, Vector3(0, -0.10, 0.60))]
+	_gunner_hands(on)
+	var out := cap_mode > 0
+	avatars.cap.target_pos = STAND.cap + (Vector3(0, 0.95, -0.1) if out else Vector3.ZERO)
+	avatars.cap.seated = not out
+	if close_on == "cap" or out:
 		avatars.cap.hands = [Vector3.INF, Vector3.INF]
 	else:
+		avatars.cap.hands = [on.call(inner.peri_tube, Vector3(-0.25, -0.2, 0.03)), on.call(inner.peri_tube, Vector3(0.25, -0.2, 0.03))]
 		avatars.cap.look_yaw = clampf(wrapf(peri_yaw - tank_yaw, -PI, PI), -0.9, 0.9)
 	if close_on != "ati":
 		avatars.ati.look_yaw = 0.0
+	if close_on != "fog":
+		avatars.fog.look_yaw = 0.0
 	if close_on != "mot":
 		avatars.mot.look_yaw = clampf((input_r - input_l) * 0.3, -0.4, 0.4)
-	if close_on != "fog":
-		_loader(dt)
 	close_on = ""
 
 
-## Rack, breech, coal, furnace, valves: one pair of legs for all of it.
-func _loader(dt: float) -> void:
-	var a: Avatar = avatars.fog
-	_job_t += dt
-	var leak := leaks.find(true)
-	var want := "leak" if leak >= 0 else "rack" if breech == 0 and not _at_breech else "breech" if breech == 0 else ""
-	if want == "" and _job == "breech" and _job_t < 0.7:
-		want = "breech"
-	if want == "":
-		_at_breech = false
-		if fire_heat < 0.8:
-			want = "burn" if _job == "coal" and _job_t > 1.5 or _job == "burn" and _job_t < 1.4 else "coal"
-		else:
-			want = "watch"
-	if want == "rack" and _job == "rack" and _job_t > 1.7:
-		_at_breech = true
-		want = "breech"
-	if want != _job:
-		_job = want
-		_job_t = 0.0
-		var item := ""
-		if want == "breech" and breech == 0:
-			item = "HE" if want_shell == 1 else "AP"
-		elif want == "burn":
-			item = "coal"
-		a.set_held(item)
-	var spot := TankInt.SEATS.loader.pos as Vector3
-	var yaw := -0.45
-	var grip := [Vector3.INF, Vector3.INF]
-	match want:
-		"rack":
-			spot = Vector3(1.72, 0, 0.95)
-			yaw = -PI * 0.5
+## Traverse and elevation, or the next round: rack behind him, breech on his left.
+func _gunner_hands(on: Callable) -> void:
+	var a: Avatar = avatars.ati
+	var k := load_t / LOAD_TIME
+	var item := ""
+	var lh: Vector3 = on.call(inner.wheel_trav, Vector3(0.215, 0, 0.09))
+	var rh: Vector3 = on.call(inner.wheel_elev, Vector3(0.18, 0, 0.09))
+	var yaw := 0.0
+	if ati_gun == 1:
+		lh = on.call(inner.coax, Vector3(0, -0.10, 0.56))
+	if breech == 0 and state == "play" and k > 0.08:
+		if k < 0.5:
+			yaw = -1.5
 			var y := 0.95 if want_shell == 1 else 1.38
-			grip = [Vector3(2.2, y, 0.72), Vector3(2.2, y, 1.12)]
-		"breech":
-			spot = Vector3(0.42, 0, 1.26 - 0.10 * clampf(_job_t - 0.6, 0.0, 1.0))
-			yaw = 0.0
-			if breech > 0:
-				a.set_held("")
-				grip = [Vector3(0.28, 1.42, 0.55), Vector3(0.62, 1.30, 0.42)]
-		"coal":
-			spot = Vector3(1.72, 0, 1.55)
-			yaw = PI + 0.35
-			var dig := 0.10 * sin(_job_t * 5.0)
-			grip = [Vector3(1.98, 0.85 + dig, 2.02), Vector3(1.66, 1.05 + dig, 1.98)]
-		"burn":
-			spot = Vector3(1.02, 0, 1.18 + 0.12 * sin(clampf(_job_t * 2.2, 0, PI)))
-			yaw = PI
-		"leak":
-			var v: Vector3 = TankInt.LEAKS[leak]
-			spot = Vector3(clampf(v.x, -0.3, 1.7), 0, clampf(v.z, 1.1, 1.5))
-			yaw = atan2(-(v.x - spot.x), -(v.z - spot.z))
-			var turn := Vector3(cos(_t * 3.0), 0, sin(_t * 3.0)) * 0.09
-			grip = [v - turn, v + turn]
-		"watch":
-			# beside the breech, hand on the guard, waiting for the next round
-			spot = Vector3(-0.32, 0, 0.62)
-			yaw = -1.05
-			grip = [Vector3(0.09, 1.70, 0.40), Vector3(0.09, 1.36, 0.70)]
-	var to := spot - a.target_pos
-	a.target_pos += to.limit_length(2.1 * dt)
-	a.target_yaw = yaw if to.length() < 0.5 else atan2(-to.x, -to.z)
-	if a.held.get_child_count() > 0 and want != "coal":
-		grip = [Vector3.INF, Vector3.INF]
-	a.hands = grip if to.length() < 0.35 else [Vector3.INF, Vector3.INF]
+			lh = Vector3(2.2, y, -0.15)
+			rh = Vector3(2.2, y, 0.2)
+		else:
+			yaw = 1.35
+			item = "HE" if want_shell == 1 else "AP"
+			lh = Vector3.INF
+			rh = Vector3.INF
+	a.target_yaw = yaw
+	if item != _in_hand:
+		_in_hand = item
+		a.set_held(item)
+	a.hands = [lh, rh]
+
+var _in_hand := ""
 
 
 func _in_burst(at: Vector3, n: int, ramp: Array, life: float, v0: float, v1: float, s0: float, s1: float, grav: Vector3, tex: String, add: bool) -> void:
@@ -1110,7 +1217,7 @@ func _seat_avatars(snap: bool) -> void:
 		a.look_yaw = 0.0
 		a.hands = [Vector3.INF, Vector3.INF]
 		a.set_held("")
-		a.seated = p != "fog"
+		a.seated = true
 		if snap:
 			a.position = a.target_pos
 			a.rotation.y = a.target_yaw
@@ -1118,23 +1225,23 @@ func _seat_avatars(snap: bool) -> void:
 
 
 func _eye() -> Vector3:
-	if my_post == "fog":
-		return TankInt.SEATS.loader.eye
 	return TankInt.SEATS[SEAT[my_post]].eye
 
 
 func _camera(dt: float) -> void:
-	var want := 1.0 if eye_in and my_post != "fog" and state == "play" else 0.0
+	var want := 1.0 if eye_in and state == "play" else 0.0
 	lean = move_toward(lean, want, dt / 0.38)
 	var jolt := Vector3(sin(_t * 61.0), cos(_t * 53.0), sin(_t * 47.0)) * shake
 	var c: ShaderMaterial = view[0].material
 	c.set_shader_parameter("danger", clampf(1.0 - hull / 45.0, 0.0, 1.0) * (0.7 + 0.3 * sin(_t * 4.0)))
 	if lean >= 1.0:
-		var node: Node3D = {"mot": ext.cam_visor, "ati": ext.cam_scope, "cap": ext.cam_peri}[my_post]
+		var how := optic_mode()
+		var node: Node3D = {"visor": ext.cam_visor, "scope": ext.cam_scope, "coax": ext.cam_mg, "peri": ext.cam_peri, "rifle": ext.cam_hatch, "bino": ext.cam_hatch, "port": ext.cam_bow}[how]
 		cam.global_transform = node.global_transform
 		cam.rotation += jolt * 0.022
-		cam.fov = {"mot": 64.0, "ati": 27.0, "cap": 44.0}[my_post]
-		optic.mode = OPTIC[my_post]
+		cam.fov = {"visor": 64.0, "scope": 27.0, "coax": 50.0, "peri": 44.0, "rifle": 62.0, "bino": 13.0, "port": 54.0}[how]
+		if optic.mode != how:
+			optic.mode = how
 		optic.heading = -cam.global_rotation.y
 		optic.dist = _range_ahead() if my_post != "mot" else 0.0
 		optic.pressure = pressure
@@ -1164,6 +1271,18 @@ func _camera(dt: float) -> void:
 	cam.fov = fov
 
 
+## Which glass, or which gun, this phone is looking along.
+func optic_mode() -> String:
+	match my_post:
+		"mot":
+			return "visor"
+		"ati":
+			return "coax" if ati_gun == 1 else "scope"
+		"fog":
+			return "port"
+	return ["peri", "rifle", "bino"][cap_mode]
+
+
 func _range_ahead() -> float:
 	var o := cam.global_position
 	var d := -cam.global_basis.z
@@ -1189,7 +1308,7 @@ func _sounds(dt: float) -> void:
 	Sfx.loop("engine", (0.20 + 0.30 * effort) * duck * on, 0.75 + 0.55 * clampf(absf(tank_speed) / 5.0, 0, 1) + 0.1 * effort)
 	Sfx.loop("tracks", 0.42 * clampf(absf(tank_speed) / 4.0, 0.0, 1.0) * duck * on, 0.7 + absf(tank_speed) * 0.09)
 	Sfx.loop("wind", (0.24 if outside else 0.05) * on)
-	Sfx.loop("furnace", (0.05 if outside else (0.45 if my_post == "fog" else 0.2)) * duck * on)
+	Sfx.loop("furnace", (0.05 if outside else 0.2) * duck * on)
 	Sfx.loop("hiss", (0.3 if true in leaks else 0.0) * duck * on)
 	Sfx.loop("alarm", (0.22 if hull < 30.0 and state == "play" else 0.0) * duck)
 	var dread := 0.0
@@ -1207,6 +1326,8 @@ func _begin_cut(list: Array, after: String) -> void:
 	state = "cut"
 	optic.mode = ""
 	combat.clear_all()
+	cap_mode = 0
+	ati_gun = 0
 	_next_shot()
 
 
@@ -1313,7 +1434,7 @@ func _crew_shot(f: float) -> void:
 	_last_face = who
 	for p in POSTS:
 		avatars[p].visible = true
-		avatars[p].seated = p != "fog"
+		avatars[p].seated = true
 	if who == "rad":
 		cam.global_position = inner.position + Vector3(0.35 + 0.1 * f, 1.95, -1.75)
 		cam.look_at(inner.position + Vector3(-0.75, 1.75, 1.3))
@@ -1328,10 +1449,6 @@ func face_cam(who: String, side: float, fov: float) -> void:
 	var a: Avatar = avatars[who]
 	var at: Vector3 = inner.to_local(a.head.global_position) + Vector3(0, 0.12, 0)
 	var eye: Vector3 = FACE[who] + Vector3(side, side * 0.3, 0)
-	if who == "fog":
-		a.target_yaw = -0.1
-		a.target_pos = STAND.fog
-		a.hands = [Vector3(-0.02, 1.36, 0.80), Vector3(0.09, 1.70, 0.79)]
 	a.look_yaw = clampf(angle_difference(a.rotation.y, atan2(-(eye.x - at.x), -(eye.z - at.z))) * 0.92, -1.15, 1.15)
 	cam.global_position = inner.position + eye + Vector3(0.03 * sin(_t * 0.7), 0.01 * sin(_t * 1.9), 0)
 	cam.look_at(inner.position + at)
@@ -1357,4 +1474,4 @@ func _end_cut() -> void:
 	checkpoint()
 	_seat_avatars(true)
 	lean = 0.0
-	eye_in = my_post != "fog"
+	eye_in = true

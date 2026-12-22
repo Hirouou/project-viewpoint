@@ -53,7 +53,8 @@ func _initialize() -> void:
 	var S := TankInt.SEATS
 	shots = [
 		["in_driver", I + S.driver.eye, I + Vector3(-1.45, 1.18, -3.3), 68],
-		["in_gunner", I + S.gunner.eye, I + Vector3(1.32, 1.12, -2.2), 68],
+		["in_bow", I + S.bow.eye, I + Vector3(1.45, 1.05, -2.6), 68],
+		["in_gunner", I + S.gunner.eye, I + Vector3(1.32, 1.74, -1.05), 68],
 		["in_commander", I + S.commander.eye, I + Vector3(-1.25, 1.12, 0.2), 68],
 		["in_gunpost", I + Vector3(-1.42, 1.74, 1.78), I + Vector3(-1.48, 1.86, 1.1), 62],
 		["in_loader", I + Vector3(-0.15, 1.6, 1.55), I + Vector3(0.75, 1.42, 0.0), 68],
@@ -109,10 +110,10 @@ func _world(w: Node3D) -> void:
 		var a := Avatar.new()
 		inner.add_child(a)
 		a.setup([Color(0.6, 0.16, 0.1), Color(0.18, 0.34, 0.42), Color(0.62, 0.45, 0.14), Color(0.42, 0.42, 0.36)][i], "", i)
-		a.position = TankInt.SEATS[["loader", "driver", "gunner", "commander"][i]].pos
-		a.seated = i > 0
+		a.position = TankInt.SEATS[["bow", "driver", "gunner", "commander"][i]].pos
+		a.seated = true
 		a.hands = hold[i]
-		a.visible = not only in ["in_driver", "in_gunner", "in_loader", "in_commander"]
+		a.visible = not only in ["in_driver", "in_gunner", "in_bow", "in_commander"]
 		a.rotation.y = -0.45 if i == 0 else 0.0
 		a.target_pos = a.position
 		a.target_yaw = a.rotation.y
@@ -133,9 +134,9 @@ func _more_shots() -> void:
 		["sec_right", I + Vector3(8.2, 2.3, -0.3), I + Vector3(0, 1.72, -0.3), 42, 5.95],
 		["sec_wide", I + Vector3(0.6, 2.25, -2.3), I + Vector3(-0.7, 1.75, 1.3), 80],
 		["fc_mot", I + Vector3(-0.86, 1.36, -2.78), I + Vector3(-1.45, 1.22, -2.13), 44],
-		["fc_ati", I + Vector3(0.98, 1.68, -1.86), I + Vector3(1.45, 1.48, -1.18), 44],
+		["fc_ati", I + Vector3(0.98, 2.08, -0.71), I + Vector3(1.45, 1.88, -0.03), 44],
 		["fc_cap", I + Vector3(-0.74, 2.70, 1.16), I + Vector3(-1.45, 2.68, 1.50), 46],
-		["fc_fog", I + Vector3(-0.42, 1.72, 0.70), I + Vector3(-0.15, 1.62, 1.42), 44],
+		["fc_fog", I + Vector3(1.98, 1.38, -2.74), I + Vector3(1.45, 1.22, -1.71), 44],
 		["ex_bow", T + Vector3(3.6, 1.7, -7.4), T + Vector3(0.5, 2.1, -1.5), 38],
 		["ex_tank", T + Vector3(-4.6, 2.3, -7.8), T + Vector3(0, 1.9, 0), 55],
 		["ex_tank2", T + Vector3(4.2, 2.0, -7.6), T + Vector3(0, 2.0, 0), 55],

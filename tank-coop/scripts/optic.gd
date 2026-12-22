@@ -1,7 +1,8 @@
 class_name Optic
 extends Control
 ## What you see when your eye is pressed to a sight: a dark mask with a
-## glowing amber compass ruler. mode: "" (hidden), "visor", "scope", "peri".
+## glowing amber compass ruler. mode: "" (hidden), "visor", "scope", "peri",
+## "port" (slot over the bow gun), "bino", or "coax"/"rifle" with open sights.
 
 const AMBER := Color(1.0, 0.66, 0.18)
 
@@ -36,10 +37,15 @@ func _text(p: Vector2, t: String, s: int, c := AMBER) -> void:
 
 
 func _draw() -> void:
-	if mode == "visor":
-		_slit()
-	else:
-		_round()
+	match mode:
+		"visor", "port":
+			_slit()
+		"bino":
+			_twin()
+		"coax", "rifle":
+			_open_sight()
+		_:
+			_round()
 	_ruler()
 
 
@@ -63,8 +69,8 @@ func _ring(c: Vector2, rx: float, ry: float, pw: float, jag := 0.0) -> PackedVec
 
 func _slit() -> void:
 	var c := size * Vector2(0.5, 0.47)
-	var rx := size.x * 0.46
-	var ry := size.y * 0.30
+	var rx := size.x * (0.46 if mode == "visor" else 0.30)
+	var ry := size.y * (0.30 if mode == "visor" else 0.33)
 	var far := _ring(c, size.x * 1.6, size.y * 2.2, 0.18)
 	var rim := _ring(c, rx * 1.05, ry * 1.12, 0.18)
 	var hole := _ring(c, rx, ry, 0.18, 0.004)
@@ -76,6 +82,42 @@ func _slit() -> void:
 			var p := c + Vector2(s * rx * 1.065, y * ry)
 			draw_circle(p, size.y * 0.017, Color(0.11, 0.075, 0.05))
 			draw_circle(p - Vector2(1, 2), size.y * 0.011, Color(0.20, 0.14, 0.09))
+
+
+## Nothing between the eye and the gun but a faint aiming mark.
+func _open_sight() -> void:
+	var c := size * 0.5
+	var ink := Color(1.0, 0.80, 0.45, 0.75)
+	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.DOWN]:
+		draw_line(c + d * 12, c + d * 24, ink, 2)
+	draw_circle(c, 2.0, ink)
+
+
+## Binoculars: two circles run together, with mil marks.
+func _twin() -> void:
+	var c := size * Vector2(0.5, 0.47)
+	var r := size.y * 0.42
+	var off := r * 0.62
+	var pts := PackedVector2Array()
+	var a0 := acos(off / r)
+	for i in 36:
+		var a := lerpf(-(PI - a0), PI - a0, i / 35.0)
+		pts.append(c + Vector2(off + cos(a) * r, sin(a) * r))
+	for i in 36:
+		var a := lerpf(a0, TAU - a0, i / 35.0)
+		pts.append(c + Vector2(-off + cos(a) * r, sin(a) * r))
+	var far := PackedVector2Array()
+	var soft := PackedVector2Array()
+	for q in pts:
+		far.append(c + (q - c).normalized() * size.x * 1.5)
+		soft.append(c + (q - c) * 0.90)
+	_shade(far, pts, Color(0.004, 0.003, 0.003), Color(0.006, 0.005, 0.004))
+	_shade(pts, soft, Color(0, 0, 0, 0.95), Color(0, 0, 0, 0))
+	var ink := Color(0.01, 0.01, 0.01, 0.85)
+	draw_line(c + Vector2(-r * 0.6, 0), c + Vector2(r * 0.6, 0), ink, 2)
+	for i in range(-5, 6):
+		var h := r * (0.07 if i % 5 == 0 else 0.035)
+		draw_line(c + Vector2(i * r * 0.12, -h), c + Vector2(i * r * 0.12, h), ink, 2)
 
 
 func _round() -> void:
@@ -122,7 +164,7 @@ func _ruler() -> void:
 			_text(Vector2(cx + x, y + 23), names.get(lab, str(lab)), 24, Color(AMBER, f))
 	draw_colored_polygon(PackedVector2Array([Vector2(cx, y - 18), Vector2(cx - 7, y - 30), Vector2(cx + 7, y - 30)]), Color(1.0, 0.25, 0.08))
 	_text(Vector2(size.x * 0.11, y + 6), "RUMO %03d" % int(deg), 32)
-	if mode == "visor":
+	if mode in ["visor", "port"]:
 		_text(Vector2(size.x * 0.89, y + 6), "PRESSÃO %d%%" % int(pressure * 100), 32)
 	else:
 		_text(Vector2(size.x * 0.89, y + 6), "DIST %03d m" % int(dist), 32)

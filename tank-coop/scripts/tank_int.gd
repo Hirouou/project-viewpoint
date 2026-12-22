@@ -12,13 +12,14 @@ const H := PI * 0.5
 ## higher beside the gun, the loader on his feet behind the breech, the captain
 ## at the back with his head up in the cupola. "pos" is where the body goes.
 const LAMP := 0.42  # overall strength of the cabin lamps
-const GUN_Y := 0.22  # gunner's step
+const GUN_AT := Vector3(0, 0.62, 1.15)  # the gunner's platform, up beside the breech
+const BOW_Z := -2.45
 const TOP_Y := 1.05  # captain's tower
 const SEATS := {
 	"driver": {"pos": Vector3(-1.45, -0.155, -2.13), "eye": Vector3(-1.45, 1.26, -2.16), "yaw": 0.0},
-	"gunner": {"pos": Vector3(1.45, 0.105, -1.18), "eye": Vector3(1.4, 1.52, -1.08), "yaw": 0.0},
+	"gunner": {"pos": Vector3(1.45, 0.505, -0.03), "eye": Vector3(1.4, 1.92, 0.07), "yaw": 0.0},
 	"commander": {"pos": Vector3(-1.45, 1.295, 1.52), "eye": Vector3(-1.45, 2.71, 1.62), "yaw": 0.0},
-	"loader": {"pos": Vector3(-0.15, 0, 1.42), "eye": Vector3(-0.15, 1.62, 1.35), "yaw": 0.0},
+	"bow": {"pos": Vector3(1.45, -0.155, -1.71), "eye": Vector3(1.45, 1.30, -1.66), "yaw": 0.0},
 }
 const CUPOLA := Vector3(-1.45, 2.6, 1.35)
 const LEAKS := [Vector3(0.2, 2.2, 2.0), Vector3(-0.75, 2.2, 0.2), Vector3(2.2, 2.0, -0.9), Vector3(-2.2, 1.95, -1.3), Vector3(1.7, 2.2, 1.1)]
@@ -32,7 +33,7 @@ var trigger: Node3D
 var breech_door: Node3D
 var furnace_door: Node3D
 var peri_tube: Node3D
-var mg_trigger: Node3D
+var coax: Node3D  # receiver of the gun on top of the cannon
 var bow_in: Node3D
 var needles := {}  # name -> Node3D rotating around local Z
 var lamps := {}  # name -> MeshInstance3D
@@ -70,10 +71,11 @@ func _init() -> void:
 	_root = self
 	_build_shell()
 	_build_driver()
-	_raised(GUN_Y, _build_gunner)
+	_build_bow()
+	_raised(GUN_AT, _build_gunner)
 	_build_gun_and_rack()
 	_build_tower()
-	_raised(TOP_Y, _build_commander)
+	_raised(Vector3(0, TOP_Y, 0), _build_commander)
 	_build_furnace()
 	_build_pipes_and_leaks()
 	_build_lights()
@@ -83,6 +85,7 @@ func _init() -> void:
 		Rect2(0.1, 1.95, 1.8, 1.6),  # boiler
 		Rect2(1.8, 2.05, 0.9, 1.2),  # coal bin
 		Rect2(0.1, -2.6, 0.8, 3.2),  # gun
+		Rect2(0.88, -1.3, 1.15, 2.0),  # gunner's platform
 		Rect2(-2.25, 0.75, 1.6, 1.7),  # captain's tower
 		Rect2(2.2, -0.6, 0.5, 2.4),  # shell rack
 	]
@@ -105,12 +108,12 @@ func _part(parent: Node3D, pos: Vector3, rot := Vector3.ZERO) -> Node3D:
 
 
 ## Build a whole post on its own floor height.
-func _raised(y: float, build: Callable) -> void:
+func _raised(at: Vector3, build: Callable) -> void:
 	var k := _k
 	var g := _g
 	_root = Node3D.new()
 	add_child(_root)
-	_root.position.y = y
+	_root.position = at
 	_k = Kit.new(21, Kit.T_RUST, 1.1)
 	_g = Kit.new(22)
 	build.call()
@@ -443,12 +446,17 @@ func _wheel(pos: Vector3, rot: Vector3, r: float, cname: String) -> Node3D:
 func _build_gunner() -> void:
 	var k := _k
 	_seat(Vector3(1.45, 0, -1.12), 0.32)
-	# checker-plate step that carries the seat
+	# checker-plate platform on four legs
 	k.tex = Kit.T_IRON
-	k.boxp(Vector3(1.45, -0.02, -1.15), Vector3(1.15, 0.04, 1.35), Kit.IRON * 0.9)
+	k.boxp(Vector3(1.45, -0.02, -1.15), Vector3(1.15, 0.05, 1.35), Kit.IRON * 0.9)
+	for x in [0.93, 1.97]:
+		for z in [-1.75, -0.52]:
+			k.rod(Vector3(x, -0.02, z), Vector3(x, -0.62, z), 0.035, Kit.IRON)
+	k.tex = Kit.T_PAINT
+	k.bent_pipe([Vector3(0.93, 0.0, -0.50), Vector3(0.93, 0.62, -0.50), Vector3(0.93, 0.62, -1.0), Vector3(0.93, 0.0, -1.0)], 0.018, Color(0.5, 0.4, 0.14))
 	k.tex = Kit.T_RUST
 	k.boxp(Vector3(1.45, -0.13, -0.49), Vector3(1.15, 0.18, 0.04), Kit.RUST)
-	_bow_gun_inside()
+	_coax_inside()
 	# sight: heavy tube with rubber eyepiece
 	k.tex = Kit.T_IRON
 	k.lathe(Kit.xf(Vector3(1.4, 1.36, -1.95), Vector3(-H, 0, 0)), [Vector2(0.05, 0.75), Vector2(0.075, 0.73), Vector2(0.075, 0.45), Vector2(0.10, 0.44), Vector2(0.10, 0.2), Vector2(0.07, 0.19), Vector2(0.07, -0.12), Vector2(0.09, -0.13), Vector2(0.09, -0.22)], 12, Kit.IRON * 0.9)
@@ -474,8 +482,6 @@ func _build_gunner() -> void:
 	k.tex = Kit.T_RUST
 	k.boxp(Vector3(1.45, 0.85, -2.25), Vector3(1.25, 0.95, 0.3), Kit.RUST_DARK)
 	Parts.bolts(k, Kit.xf(Vector3(1.45, 0.85, -2.1)), 1.25, 0.95, 0.02)
-	Parts.greeble(k, _g, Kit.xf(Vector3(1.45, 1.75, -2.6)), 1.7, 1.0)
-	Parts.greeble(k, _g, Kit.xf(Vector3(2.2, 1.0, -1.95), Vector3(0, -0.6, 0)), 0.55, 1.3)
 	Parts.switches(k, _g, Kit.xf(Vector3(1.4, 0.62, -2.07)), 0.5, 0.26)
 	wheel_trav = _wheel(Vector3(1.02, 0.98, -1.72), Vector3(-0.12, 0.1, 0), 0.215, "wheel_trav")
 	wheel_elev = _wheel(Vector3(1.86, 1.02, -1.60), Vector3(-0.05, -0.65, 0), 0.18, "wheel_elev")
@@ -628,25 +634,6 @@ func _build_commander() -> void:
 	Parts.bolts(pk, Kit.xf(Vector3(0, -0.03, 0.1)), 0.27, 0.19, 0.009, 0.02)
 	_mesh(peri_tube, pk)
 	_clickable(peri_tube, "periscope", Vector3(0.6, 0.4, 0.4))
-	# machine gun controls hang from the periscope, so gun and eye turn together
-	var mk := Kit.new(78, Kit.T_IRON, 2.0, 0.006)
-	mk.boxp(Vector3(-0.42, -0.12, -0.06), Vector3(0.16, 0.20, 0.22), Kit.OLIVE)
-	mk.boxp(Vector3(-0.42, -0.015, -0.06), Vector3(0.175, 0.02, 0.235), Kit.OLIVE * 0.7)
-	mk.pipe([Vector3(-0.34, -0.12, -0.08), Vector3(-0.22, 0.0, -0.08), Vector3(-0.09, 0.08, -0.06)], 0.022, Kit.IRON, 6)
-	mk.tex = Kit.T_BRASS
-	for i in 9:
-		var f := i / 8.0
-		var c := Vector3(-0.37, -0.01, -0.04).lerp(Vector3(-0.08, 0.10, -0.04), f) + Vector3(0, 0.05, 0) * sin(f * PI)
-		mk.lathe(Kit.xf(c, Vector3(-H, 0, 0)), [Vector2(0.009, -0.04), Vector2(0.009, 0.025), Vector2(0.002, 0.05)], 6, Kit.BRASS)
-	_mesh(peri_tube, mk)
-	mg_trigger = _part(peri_tube, Vector3(0.25, -0.14, 0.045))
-	var tk := Kit.new(79, Kit.T_PAINT, 2.0, 0.004)
-	tk.boxp(Vector3(0, -0.03, 0.01), Vector3(0.022, 0.07, 0.018), Kit.RED)
-	_mesh(mg_trigger, tk)
-	_clickable(mg_trigger, "mg_trigger", Vector3(0.14, 0.24, 0.16), Vector3(0, -0.05, 0))
-	var belt := _part(peri_tube, Vector3(-0.42, -0.12, -0.06))
-	_clickable(belt, "mg_belt", Vector3(0.22, 0.26, 0.26))
-	_gauge(Kit.xf(Vector3(-1.10, 1.80, 0.98)), 0.05, "mg_heat", 0.7)
 	# plotting table
 	var tt := Kit.xf(Vector3(-1.45, 0.98, 0.52), Vector3(0.42, 0, 0))
 	k.tex = Kit.T_WOOD
@@ -762,16 +749,12 @@ func _build_tower() -> void:
 	k.tex = Kit.T_IRON
 	k.lathe(Kit.xf(c + Vector3(0, 1.0, 0)), [Vector2(0.02, 0.10), Vector2(0.5, 0.08), Vector2(0.9, 0.0), Vector2(0.9, 0.05), Vector2(0.5, 0.13), Vector2(0.02, 0.15)], 16, Kit.RUST_DARK, false)
 	k.torus(Kit.xf(c + Vector3(0, 0.96, 0.2), Vector3(H, 0, 0)), 0.36, 0.03, Kit.IRON, 16, 5)
+	_clickable(_part(self, c + Vector3(0, 0.95, 0.2)), "hatch", Vector3(0.8, 0.25, 0.8))
 	k.bent_pipe([c + Vector3(-0.12, 0.98, 0.42), c + Vector3(-0.12, 0.84, 0.42), c + Vector3(0.12, 0.84, 0.42), c + Vector3(0.12, 0.98, 0.42)], 0.014, Kit.BRASS)
 
 
-## The gunner's second weapon: the bow machine gun low in the front plate.
-func _bow_gun_inside() -> void:
-	var k := _k
-	k.tex = Kit.T_IRON
-	k.ball(Kit.xf(Vector3(2.02, 1.32, -2.42)), Vector3.ONE * 0.2, Kit.IRON, 12, 8)
-	k.torus(Kit.xf(Vector3(2.02, 1.32, -2.38)), 0.22, 0.035, Kit.RUST, 16, 6)
-	bow_in = _part(_root, Vector3(2.02, 1.32, -2.42))
+## A machine gun as its gunner sees it: receiver, cover, grip, ammo box, belt.
+func _mg_body(parent: Node3D) -> void:
 	var b := Kit.new(41, Kit.T_IRON, 2.0, 0.006)
 	b.boxp(Vector3(0, 0, 0.34), Vector3(0.11, 0.14, 0.46), Kit.IRON * 1.1)
 	b.boxp(Vector3(0, 0.085, 0.32), Vector3(0.095, 0.03, 0.34), Kit.STEEL * 0.8)
@@ -784,10 +767,65 @@ func _bow_gun_inside() -> void:
 	b.tex = Kit.T_BRASS
 	for i in 6:
 		b.lathe(Kit.xf(Vector3(0.14 - i * 0.02, 0.05 + 0.03 * sin(i * 0.6), 0.28), Vector3(-H, 0, 0)), [Vector2(0.009, -0.04), Vector2(0.009, 0.025), Vector2(0.002, 0.05)], 6, Kit.BRASS)
-	_mesh(bow_in, b)
+	_mesh(parent, b)
+
+
+## The gunner's second weapon rides on the cannon, over his left hand.
+func _coax_inside() -> void:
+	coax = _part(_root, Vector3(0.93, 1.62, -1.95))
+	_mg_body(coax)
+	_clickable(coax, "coax", Vector3(0.35, 0.4, 0.7), Vector3(0.05, 0, 0.3))
+	_label("METRALHADORA", Vector3(0.95, 1.80, -1.70), Vector3.ZERO, 0.033)
+	_gauge(Kit.xf(Vector3(1.86, 1.52, -1.90), Vector3(0, -0.4, 0)), 0.05, "mg_heat", 0.7)
+
+
+## Beside the driver, low in the nose: the gun in the front plate, with the
+## stoking lever and the steam valves in reach.
+func _build_bow() -> void:
+	var k := _k
+	_seat(Vector3(1.45, 0, -1.65), 0.32)
+	Parts.greeble(k, _g, Kit.xf(Vector3(1.45, 1.75, -2.6)), 1.7, 0.8)
+	Parts.greeble(k, _g, Kit.xf(Vector3(2.35, 1.0, -1.95), Vector3(0, -0.9, 0)), 0.55, 1.3)
+	k.tex = Kit.T_PAINT
+	k.boxp(Vector3(1.45, 1.12, -2.60), Vector3(1.05, 0.72, 0.10), Color(0.30, 0.27, 0.21))
+	Parts.bolts(k, Kit.xf(Vector3(1.45, 1.12, -2.545)), 1.05, 0.72, 0.02)
+	k.tex = Kit.T_IRON
+	k.ball(Kit.xf(Vector3(1.45, 1.12, BOW_Z - 0.06)), Vector3.ONE * 0.2, Kit.IRON, 12, 8)
+	k.torus(Kit.xf(Vector3(1.45, 1.12, BOW_Z - 0.04)), 0.22, 0.035, Kit.RUST, 16, 6)
+	bow_in = _part(self, Vector3(1.45, 1.12, BOW_Z))
+	_mg_body(bow_in)
 	_clickable(bow_in, "bow_mg", Vector3(0.4, 0.4, 0.6), Vector3(0.05, 0, 0.35))
-	_label("METRALHADORA", Vector3(1.98, 1.60, -2.12), Vector3(0, -0.25, 0), 0.035)
-	_gauge(Kit.xf(Vector3(1.72, 1.50, -2.12)), 0.05, "bow_heat", 0.7)
+	# the slot she looks through, above the gun
+	var glass := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(0.34, 0.10)
+	glass.mesh = q
+	var gm := ShaderMaterial.new()
+	gm.shader = load("res://shaders/glass.gdshader")
+	gm.set_shader_parameter("view", visor_view.get_texture())
+	glass.material_override = gm
+	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(glass)
+	glass.position = Vector3(1.45, 1.40, -2.52)
+	k.tex = Kit.T_PAINT
+	for y in [1.33, 1.47]:
+		k.boxp(Vector3(1.45, y, -2.52), Vector3(0.44, 0.04, 0.09), Color(0.33, 0.29, 0.24))
+	for x in [-0.2, 0.2]:
+		k.boxp(Vector3(1.45 + x, 1.40, -2.52), Vector3(0.05, 0.14, 0.09), Color(0.33, 0.29, 0.24))
+	_label("METRALHADORA DO CASCO", Vector3(1.45, 1.535, -2.54), Vector3.ZERO, 0.035)
+	_gauge(Kit.xf(Vector3(1.80, 1.36, -2.53)), 0.06, "bow_heat", 0.7)
+	# spare belts at her feet and the stoking lever by her right knee
+	for i in 3:
+		k.tex = Kit.T_PAINT
+		k.boxp(Vector3(1.05 + i * 0.05, 0.12 + i * 0.22, -2.40), Vector3(0.34, 0.20, 0.26), Kit.OLIVE * (0.8 + 0.1 * i), Vector3(0, 0.1 * (i - 1), 0))
+	k.tex = Kit.T_IRON
+	k.boxp(Vector3(2.02, 0.10, -1.95), Vector3(0.22, 0.20, 0.3), Kit.IRON)
+	k.rod(Vector3(2.02, 0.18, -1.95), Vector3(1.96, 0.78, -1.85), 0.022, Kit.STEEL)
+	k.tex = Kit.T_PAINT
+	k.ball(Kit.xf(Vector3(1.96, 0.80, -1.85)), Vector3.ONE * 0.05, Kit.RED, 9, 6)
+	_label("CARVÃO", Vector3(2.0, 0.90, -2.0), Vector3(0, -0.5, 0), 0.045)
+	_clickable(_part(self, Vector3(1.98, 0.6, -1.9)), "coal", Vector3(0.3, 0.7, 0.4))
+	_clickable(_part(self, Vector3(1.45, 0.6, -1.5)), "seat_bow", Vector3(0.6, 1.2, 0.5))
 
 
 # --------------------------------------------------------------- furnace

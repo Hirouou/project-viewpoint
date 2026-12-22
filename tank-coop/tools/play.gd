@@ -39,7 +39,7 @@ func _ready() -> void:
 	if a[0] == "client":
 		Net.my_name = "Amigo"
 		Net.join("127.0.0.1")
-		Net.joined.connect(func(): Net.choose_post("ati"))
+		Net.joined.connect(func(): Net.choose_post(a[2] if a.size() > 2 else "ati"))
 		return
 	Net.solo()
 	Net.start_game(int(a[1]))
@@ -134,6 +134,18 @@ func _shots() -> void:
 		match p[3]:
 			"hit":
 				game.hull_damage(12.0, true, game.tank_pos + Vector3(-9, 0, -14))
+			"mg", "hatch", "bino", "pack":
+				# foes ahead, and the weapon in question in hand
+				var f := Vector3(-sin(game.tank_yaw), 0, -cos(game.tank_yaw))
+				for i in 4:
+					var id: int = game.combat._add(Combat.CREATURE, game.tank_pos + f * (17 + i * 4) + Vector3(i - 1.5, 0, 0), game.tank_yaw + PI, [0, 0, 1, 2][i])
+					game.combat.enemies[id].state = Combat.RUN
+				if p[3] == "mg":
+					game.act("gun", 1)
+				elif p[3] != "pack":
+					game.hud._aim_yaw = game.tank_yaw
+					game.act("hatch", 1 if p[3] == "hatch" else 2)
+				game.hud.firing = p[3] != "bino"
 			"hurt":
 				game.hull = 24.0
 				game.hull_damage(9.0, true, game.tank_pos + Vector3(12, 0, -4))
@@ -164,9 +176,9 @@ func _net_test(d: float) -> void:
 	if a[0] == "host":
 		if _once("skip", 1.0):
 			game.act("skip")
-		for t in [3, 9, 14, 20, 26]:
+		for t in [3, 9, 11, 12, 14, 20, 26]:
 			if _once("h%d" % t, t):
-				print("HOST t", t, " ", game.state, " posts ", game.posts, " turret ", snappedf(game.turret_yaw, 0.01), " breech ", game.breech, " pos ", game.tank_pos.round(), " foes ", game.combat.enemies.size(), " obj ", game.objective)
+				print("HOST t", t, " ", game.state, " posts ", game.posts, " turret ", snappedf(game.turret_yaw, 0.01), " breech ", game.breech, " pos ", game.tank_pos.round(), " foes ", game.combat.enemies.size(), " gun ", game.ati_gun, " cap ", game.cap_mode, " clip ", game.combat.clip, " belt ", game.combat.mg_ammo)
 		if _once("foe", 8.0):
 			game.combat.spawn_pack(game.tank_pos + Vector3(0, 0, -40), 4)
 		if _once("q", 28.0):
@@ -178,12 +190,19 @@ func _net_test(d: float) -> void:
 		if _once("rel", 8.0):
 			game.hud.touches.clear()
 			game.hud.stick = Vector2.ZERO
+		if a.size() > 2 and a[2] == "cap":
+			if _once("out", 8.2):
+				game.act("hatch", 1)
+			game.hud.firing = _nt > 9.0 and _nt < 13.0
+		elif _once("mg", 9.0):
+			game.act("gun", 1)
+			game.hud.firing = true
 		if _once("fire", 8.5):
 			game.act("fire")
 		if _once("swap", 9.5):
 			game.act("post", "cap")
 		for t in [3, 9, 14]:
 			if _once("c%d" % t, t):
-				print("CLIENT t", t, " ", game.state, " post ", game.my_post, " turret ", snappedf(game.turret_yaw, 0.01), " breech ", game.breech, " pos ", game.tank_pos.round(), " foes ", game.combat.enemies.size(), " obj ", game.objective)
+				print("CLIENT t", t, " ", game.state, " post ", game.my_post, " turret ", snappedf(game.turret_yaw, 0.01), " breech ", game.breech, " pos ", game.tank_pos.round(), " foes ", game.combat.enemies.size(), " gun ", game.ati_gun, " cap ", game.cap_mode, " clip ", game.combat.clip, " belt ", game.combat.mg_ammo)
 		if _once("q", 17.0):
 			get_tree().quit()

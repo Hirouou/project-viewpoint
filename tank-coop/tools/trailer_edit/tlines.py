@@ -6,7 +6,7 @@ L=[('r1','rad','Aqui é o Farol. Se ainda tem alguém vivo aí fora, responde!')
 ('c3','cap','~Desliga o motor. Agora.'),
 ('c4','cap','!Contato! Contato na frente!'),
 ('c7','cap','!Derruba! Derruba todos eles!'),
-('f4','fog','!Carregado! Atira!'),
+('f4','ati','!Carregado! Vou atirar!'),
 ('m1','mot','!Tão subindo no tanque!'),
 ('a2','ati','!Acertaram o casco! Desgraçados!'),
 ('m2','mot','~Capitão... aquilo não é um prédio.'),
