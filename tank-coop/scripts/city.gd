@@ -28,6 +28,27 @@ func _init(seed_: int) -> void:
 	_plan()
 
 
+## True inside a building block. Constant time, used by all sight tests.
+static func block_at(x: float, z: float, grow := 0.0) -> bool:
+	var i := roundi(x / CELL)
+	var j := roundi(z / CELL)
+	if i < IMIN or i > IMAX or j < JMIN or j > JMAX:
+		return false
+	var h := BLOCK * 0.5 + grow
+	return absf(x - i * CELL) < h and absf(z - j * CELL) < h
+
+
+## Clear straight line between two ground points (buildings only).
+static func sees(a: Vector2, b: Vector2, grow := 0.0) -> bool:
+	var l := a.distance_to(b)
+	var n := int(l / 2.0)
+	for s in range(1, n):
+		var p := a.lerp(b, float(s) / n)
+		if block_at(p.x, p.y, grow):
+			return false
+	return true
+
+
 static func node_pos(ix: int, jz: int) -> Vector2:
 	return Vector2((ix + 0.5) * CELL, (jz + 0.5) * CELL)
 
@@ -700,6 +721,7 @@ func _ground(root: Node3D) -> void:
 	while z > -756.0:
 		var k := Kit.new(int(z) + 7000, Kit.T_ROAD, 0.16, 0.0)
 		k.var_amt = 0.05
+		k.uv_lock = true
 		for zi in 12:
 			var x := -228.0
 			while x < 228.0:

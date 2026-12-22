@@ -29,17 +29,17 @@ func setup(hat: Color, pname: String, seed_: int) -> void:
 	add_child(body)
 	# padded jacket: quilted rolls
 	var k := Kit.new(seed_, Kit.T_CLOTH, 2.2, 0.006)
-	var secs := [[Vector3(0, 0.80, 0), 0.20, 0.15], [Vector3(0, 0.84, 0), 0.235, 0.175]]
+	var secs := [[Vector3(0, 0.78, 0), 0.19, 0.15], [Vector3(0, 0.82, 0), 0.215, 0.165]]
 	for i in 6:
 		var y := 0.88 + i * 0.088
-		var w: float = [0.225, 0.225, 0.235, 0.255, 0.265, 0.24][i]
+		var w: float = [0.205, 0.200, 0.208, 0.222, 0.230, 0.212][i]
 		secs.append([Vector3(0, y, 0), w * 0.93, w * 0.66])
 		secs.append([Vector3(0, y + 0.044, 0), w * 1.03, w * 0.76])
 	secs.append([Vector3(0, 1.43, 0), 0.17, 0.13])
 	secs.append([Vector3(0, 1.47, 0), 0.10, 0.10])
 	k.loft(Transform3D.IDENTITY, secs, 12, coat)
 	k.tex = Kit.T_LEATHER
-	k.lathe(Kit.xf(Vector3(0, 0.9, 0)), [Vector2(0.235, -0.025), Vector2(0.245, 0), Vector2(0.235, 0.025)], 12, Color(0.28, 0.18, 0.12))
+	k.lathe(Transform3D(Basis.from_scale(Vector3(1.17, 1, 0.84)), Vector3(0, 0.9, 0)), [Vector2(0.18, -0.02), Vector2(0.185, 0), Vector2(0.18, 0.02)], 12, Color(0.28, 0.18, 0.12))
 	k.pipe([Vector3(-0.18, 1.40, -0.12), Vector3(-0.02, 1.14, -0.20), Vector3(0.18, 0.92, -0.17)], 0.018, Color(0.30, 0.19, 0.12), 5)
 	k.boxp(Vector3(0.17, 0.84, -0.13), Vector3(0.12, 0.12, 0.06), Color(0.30, 0.19, 0.12), Vector3(0, -0.5, 0))
 	k.tex = Kit.T_BRASS
@@ -66,13 +66,15 @@ func setup(hat: Color, pname: String, seed_: int) -> void:
 		legs.append(leg)
 		var arm := Node3D.new()
 		body.add_child(arm)
-		arm.position = Vector3(s * 0.255, 1.36, 0)
+		arm.position = Vector3(s * 0.232, 1.33, 0)
 		var ak := Kit.new(seed_ + 4, Kit.T_CLOTH, 2.2, 0.006)
 		var as_ := []
 		for i in 7:
 			var f := i / 6.0
 			var c := Vector3(s * (0.03 + 0.05 * sin(f * 2.4)), 0.04 - f * 0.50, -0.04 * f * f)
-			as_.append([c, 0.078 - f * 0.02 + 0.010 * (i % 2), 0.085 - f * 0.02 + 0.010 * (i % 2)])
+			as_.append([c, 0.064 - f * 0.014 + 0.007 * (i % 2), 0.072 - f * 0.014 + 0.007 * (i % 2)])
+		as_.push_front([Vector3(s * 0.012, 0.072, 0), 0.046, 0.050])
+		as_.push_front([Vector3(-s * 0.005, 0.088, 0), 0.015, 0.018])
 		ak.loft(Transform3D.IDENTITY, as_, 9, coat * 0.95)
 		ak.tex = Kit.T_LEATHER
 		var hp := Vector3(s * 0.065, -0.50, -0.045)
@@ -179,6 +181,7 @@ func _headgear(k: Kit, look: int, hat: Color) -> void:
 		var c := Color(0.24, 0.16, 0.11)
 		k.tex = Kit.T_LEATHER
 		k.loft(Transform3D.IDENTITY, [[Vector3(0, 0.205, 0.012), 0.103, 0.114], [Vector3(0, 0.26, 0.014), 0.100, 0.112], [Vector3(0, 0.31, 0.016), 0.066, 0.076], [Vector3(0, 0.325, 0.016), 0.02, 0.02]], 14, c)
+		k.loft(Transform3D.IDENTITY, [[Vector3(0, -0.02, 0.045), 0.070, 0.062], [Vector3(0, 0.06, 0.040), 0.090, 0.080], [Vector3(0, 0.15, 0.030), 0.098, 0.096], [Vector3(0, 0.215, 0.022), 0.102, 0.106]], 12, c)
 		for i in 5:
 			var x := (i - 2) * 0.040
 			var pts := []
@@ -209,6 +212,7 @@ func _headgear(k: Kit, look: int, hat: Color) -> void:
 		var c := Color(0.16, 0.15, 0.15)
 		k.loft(Transform3D.IDENTITY, [[Vector3(0, 0.200, 0.006), 0.101, 0.113], [Vector3(0, 0.26, 0.010), 0.096, 0.110], [Vector3(0, 0.305, 0.014), 0.056, 0.066], [Vector3(0, 0.318, 0.014), 0.01, 0.01]], 14, c)
 		k.loft(Transform3D.IDENTITY, [[Vector3(0, -0.07, 0.015), 0.075, 0.075], [Vector3(0, 0.0, 0.0), 0.068, 0.090], [Vector3(0, 0.05, -0.016), 0.083, 0.108], [Vector3(0, 0.098, -0.010), 0.092, 0.116], [Vector3(0, 0.122, 0.010), 0.099, 0.100]], 14, c)
+		k.loft(Transform3D.IDENTITY, [[Vector3(0, -0.02, 0.045), 0.070, 0.062], [Vector3(0, 0.06, 0.040), 0.090, 0.080], [Vector3(0, 0.15, 0.030), 0.098, 0.096], [Vector3(0, 0.215, 0.022), 0.102, 0.106]], 12, c)
 		for s in [-1, 1]:
 			k.loft(Transform3D.IDENTITY, [[Vector3(s * 0.076, 0.10, 0.02), 0.026, 0.086], [Vector3(s * 0.076, 0.16, 0.02), 0.028, 0.082], [Vector3(s * 0.074, 0.22, 0.02), 0.028, 0.086]], 8, c)
 		k.tex = Kit.T_IRON

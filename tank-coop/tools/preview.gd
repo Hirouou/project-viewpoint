@@ -55,6 +55,7 @@ func _initialize() -> void:
 		["in_driver", I + S.driver.eye, I + Vector3(-1.45, 1.18, -3.3), 68],
 		["in_gunner", I + S.gunner.eye, I + Vector3(1.32, 1.12, -2.2), 68],
 		["in_commander", I + S.commander.eye, I + Vector3(-1.25, 1.12, 0.2), 68],
+		["in_gunpost", I + Vector3(-1.42, 1.74, 1.78), I + Vector3(-1.48, 1.86, 1.1), 62],
 		["in_loader", I + Vector3(-0.15, 1.6, 1.55), I + Vector3(0.75, 1.42, 0.0), 68],
 		["in_furnace", I + Vector3(0.35, 1.5, 0.75), I + Vector3(1.15, 0.95, 2.5), 68],
 		["in_wide", I + Vector3(-0.55, 1.65, -1.9), I + Vector3(0.2, 1.2, 1.5), 78],
@@ -97,7 +98,7 @@ func _world(w: Node3D) -> void:
 		inner.add_child(a)
 		a.setup([Color(0.6, 0.16, 0.1), Color(0.18, 0.34, 0.42), Color(0.62, 0.45, 0.14)][i], ["Ana", "Beto", "Caio"][i], i)
 		a.position = [Vector3(-0.35, 0, 0.35), Vector3(-0.4, 0, -1.2), Vector3(0.0, 0, 1.55)][i]
-		a.visible = not only in ["in_driver", "in_gunner", "in_loader", "in_furnace", "in_wide"]
+		a.visible = not only in ["in_driver", "in_gunner", "in_loader", "in_furnace", "in_wide", "in_gunpost"]
 		a.rotation.y = [PI, PI + 0.4, 0.0][i]
 		a.target_pos = a.position
 		a.target_yaw = a.rotation.y

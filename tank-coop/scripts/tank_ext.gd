@@ -21,6 +21,11 @@ var track_pos := [0.0, 0.0]
 var smoke: CPUParticles3D
 var snow_kick: Array[CPUParticles3D] = []
 var headlight: SpotLight3D
+var mg: Node3D  # pitches with the commander's view
+var mg_barrel: Node3D
+var mg_muzzle: Node3D
+var mg_flash: Node3D
+var _flash_t := 0.0
 
 
 func _init() -> void:
@@ -35,7 +40,8 @@ func _rivets(k: Kit, a: Vector3, b: Vector3, n: Vector3, step := 0.22, r := 0.02
 	k.tex = Kit.T_IRON
 	var c := maxi(int(a.distance_to(b) / step), 1)
 	for i in c + 1:
-		k.bolt(Kit.along(a.lerp(b, float(i) / c), a.lerp(b, float(i) / c) + n), r, Kit.IRON)
+		var p := a.lerp(b, float(i) / c)
+		k.bolt(Kit.along(p - n, p + n), r, Kit.IRON)
 
 
 func _hull() -> void:
@@ -50,9 +56,9 @@ func _hull() -> void:
 	var sup := PackedVector2Array([Vector2(-1.45, 0), Vector2(1.45, 0), Vector2(1.2, 0.32), Vector2(-1.2, 0.32)])
 	k.extrude(Kit.xf(Vector3(0, 1.74, -0.2)), sup, 3.9, w * 0.95)
 	# bolted appliqué plates on the glacis
-	var gt := Kit.xf(Vector3(0, 1.46, -3.08), Vector3(-1.13, 0, 0)) * Kit.xf(Vector3.ZERO, Vector3(H, 0, 0))
+	var gt := Kit.xf(Vector3(0, 1.435, -3.05), Vector3(-0.423, 0, 0))
 	k.tex = Kit.T_RUST
-	for p in [[0.62, 0.05, 1.15, 1.1], [-0.95, -0.38, 0.75, 0.45]]:
+	for p in [[0.66, 0.02, 1.2, 1.15], [-0.72, -0.46, 1.1, 0.44]]:
 		k.box(gt * Kit.xf(Vector3(p[0], 0.03, p[1])), Vector3(p[2], 0.07, p[3]), bare)
 		for x in [-1, 1]:
 			for z in [-1, 1]:
@@ -68,7 +74,7 @@ func _hull() -> void:
 	# boiler drum lying across the engine deck
 	k.tex = Kit.T_RUST
 	var bt := Kit.xf(Vector3(0, 2.12, 2.45), Vector3(H, 0, 0))
-	k.lathe(bt, [Vector2(0.35, -1.25), Vector2(0.85, -1.12), Vector2(1.05, -0.9), Vector2(1.05, 0.9), Vector2(0.85, 1.12), Vector2(0.35, 1.25)], 16, Kit.RUST)
+	k.lathe(bt, [Vector2(0.35, -1.25), Vector2(0.85, -1.12), Vector2(1.05, -0.9), Vector2(1.05, 0.9), Vector2(0.85, 1.12), Vector2(0.35, 1.25)], 16, Color(0.34, 0.31, 0.29))
 	k.tex = Kit.T_IRON
 	for z in [-0.85, 0.0, 0.85]:
 		k.lathe(bt, [Vector2(1.12, z - 0.07), Vector2(1.12, z + 0.07)], 16, Kit.IRON)
@@ -83,8 +89,8 @@ func _hull() -> void:
 		k.pipe([Vector3(s[0], 2.7, s[1]), Vector3(0.45, 4.55, 2.9)], 0.018, Kit.IRON, 4)
 	k.tex = Kit.T_BRASS
 	k.lathe(Kit.xf(Vector3(-0.35, 3.15, 2.2)), [Vector2(0.3, 0), Vector2(0.3, 0.25), Vector2(0.2, 0.42), Vector2(0.05, 0.48)], 10, Kit.BRASS * 0.7)
-	k.bent_pipe([Vector3(-0.35, 3.3, 2.2), Vector3(-1.1, 3.3, 2.2), Vector3(-1.3, 2.4, 2.0), Vector3(-1.3, 1.7, 1.2)], 0.055, Kit.COPPER)
-	k.bent_pipe([Vector3(0.9, 2.7, 2.0), Vector3(1.35, 2.5, 2.0), Vector3(1.35, 1.95, 1.0), Vector3(1.35, 1.95, -0.8)], 0.05, Kit.COPPER * 0.8)
+	k.bent_pipe([Vector3(-0.35, 3.3, 2.2), Vector3(-1.1, 3.3, 2.2), Vector3(-1.3, 2.4, 2.0), Vector3(-1.3, 1.7, 1.2)], 0.055, Color(0.42, 0.33, 0.27))
+	k.bent_pipe([Vector3(0.9, 2.7, 2.0), Vector3(1.35, 2.5, 2.0), Vector3(1.35, 1.95, 1.0), Vector3(1.35, 1.95, -0.8)], 0.05, Color(0.42, 0.33, 0.27) * 0.8)
 	# fenders, skirts, stowage
 	for s in [-1, 1]:
 		k.tex = Kit.T_WHITE
@@ -260,12 +266,65 @@ func _turret() -> void:
 	pk.tex = Kit.T_PLAIN
 	pk.boxp(Vector3(0, 0.52, -0.155), Vector3(0.24, 0.13, 0.01), Color(0.16, 0.22, 0.24))
 	pk.instance(periscope)
+	_machine_gun()
 	cam_peri = Node3D.new()
 	periscope.add_child(cam_peri)
-	cam_peri.position = Vector3(0, 0.55, -0.3)
+	cam_peri.position = Vector3(0, 0.55 + 0.32, -0.3)
 	cam_visor = Node3D.new()
 	add_child(cam_visor)
 	cam_visor.position = Vector3(-0.72, 1.92, -2.9)
+
+
+func _machine_gun() -> void:
+	mg = Node3D.new()
+	periscope.add_child(mg)
+	mg.position = Vector3(0.27, 0.52, 0)
+	mg.scale = Vector3.ONE * 1.45
+	var k := Kit.new(31, Kit.T_IRON, 1.4, 0.01)
+	k.boxp(Vector3(-0.12, 0, 0.02), Vector3(0.16, 0.07, 0.12), Kit.IRON)
+	k.boxp(Vector3(0, 0, 0.12), Vector3(0.13, 0.17, 0.56), Kit.IRON)
+	k.boxp(Vector3(0, 0.10, 0.10), Vector3(0.11, 0.04, 0.40), Kit.STEEL * 0.8)
+	k.tex = Kit.T_PAINT
+	k.boxp(Vector3(0.18, -0.05, 0.10), Vector3(0.20, 0.26, 0.32), Kit.OLIVE)
+	k.tex = Kit.T_BRASS
+	for i in 5:
+		k.lathe(Kit.xf(Vector3(0.15 - i * 0.022, 0.09 + 0.035 * sin(i * 0.7), 0.02), Vector3(-H, 0, 0)), [Vector2(0.012, -0.05), Vector2(0.012, 0.03), Vector2(0.004, 0.06)], 6, Kit.BRASS)
+	k.instance(mg)
+	mg_barrel = Node3D.new()
+	mg.add_child(mg_barrel)
+	var b := Kit.new(32, Kit.T_IRON, 1.4, 0.008)
+	var prof := [Vector2(0.03, 0.1), Vector2(0.062, 0.12)]
+	for i in 7:
+		prof.append_array([Vector2(0.062, 0.18 + i * 0.09), Vector2(0.045, 0.185 + i * 0.09), Vector2(0.045, 0.205 + i * 0.09), Vector2(0.062, 0.21 + i * 0.09)])
+	prof.append_array([Vector2(0.058, 0.84), Vector2(0.024, 0.86), Vector2(0.024, 1.12), Vector2(0.045, 1.13), Vector2(0.052, 1.27), Vector2(0.03, 1.27), Vector2(0.02, 1.18)])
+	b.lathe(Kit.xf(Vector3.ZERO, Vector3(-H, 0, 0)), prof, 10, Kit.IRON)
+	b.instance(mg_barrel)
+	mg_muzzle = Node3D.new()
+	mg_barrel.add_child(mg_muzzle)
+	mg_muzzle.position = Vector3(0, 0, -1.32)
+	mg_flash = Node3D.new()
+	mg_muzzle.add_child(mg_flash)
+	Kit.halo(mg_flash, Vector3.ZERO, 0.75, Color(1.0, 0.72, 0.3, 1.0))
+	var g := Kit.new(33)
+	for i in 3:
+		var a := TAU * i / 3
+		g.pipe([Vector3.ZERO, Vector3(cos(a) * 0.05, sin(a) * 0.05, -0.12), Vector3(cos(a) * 0.12, sin(a) * 0.12, -0.24)], 0.03, Color(1.0, 0.85, 0.5), 4, 0.002)
+	g.pipe([Vector3.ZERO, Vector3(0, 0, -0.42)], 0.04, Color(1.0, 0.9, 0.6), 5, 0.002)
+	g.instance(mg_flash, true)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.7, 0.35)
+	l.light_energy = 3.0
+	l.omni_range = 9.0
+	l.light_cull_mask = 1
+	mg_flash.add_child(l)
+	mg_flash.visible = false
+
+
+func mg_kick() -> void:
+	_flash_t = 0.045
+	mg_flash.visible = true
+	mg_flash.rotation.z = randf() * TAU
+	mg_barrel.position.z = 0.05
 
 
 func _effects() -> void:
@@ -331,10 +390,16 @@ func _puffs(pos: Vector3, n: int, life: float, c0: Color, c1: Color, s0: float, 
 	return p
 
 
-func animate(speed: float, yaw_rate: float, turret_yaw: float, gun_pitch: float, peri_yaw: float, throttle: float, delta: float) -> void:
+func animate(speed: float, yaw_rate: float, turret_yaw: float, gun_pitch: float, peri_yaw: float, throttle: float, delta: float, peri_pitch := 0.0) -> void:
 	turret.rotation.y = turret_yaw
 	gun.rotation.x = gun_pitch
 	periscope.rotation.y = peri_yaw
+	mg.rotation.x = peri_pitch
+	cam_peri.rotation.x = peri_pitch
+	_flash_t -= delta
+	if _flash_t <= 0.0:
+		mg_flash.visible = false
+	mg_barrel.position.z = lerpf(mg_barrel.position.z, 0.0, 1.0 - exp(-30.0 * delta))
 	for w in wheels:
 		var v: float = speed + w.get_meta("side") * yaw_rate * 1.9
 		w.rotation.x -= v / w.get_meta("r") * delta

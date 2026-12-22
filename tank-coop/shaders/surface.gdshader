@@ -3,7 +3,7 @@ render_mode diffuse_lambert, specular_schlick_ggx;
 // One material for the whole game: picks the surface from a texture array and
 // adds bump, worn bright edges, dirt next to them and fake rounded corners.
 
-uniform sampler2DArray tex : source_color, filter_nearest_mipmap, repeat_enable;
+uniform sampler2DArray tex : source_color, filter_nearest_mipmap_anisotropic, repeat_enable;
 uniform float bump = 1.0;
 uniform float indoor = 0.0;
 

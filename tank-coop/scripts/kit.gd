@@ -36,6 +36,7 @@ var snow_tops := false
 var grime_h := 0.0
 var tex := T_RUST
 var uvs := 1.1  # texture tiles per metre
+var uv_lock := false  # continuous texture across faces (ground)
 var edge := 0.012  # width of the worn border, metres
 var _pv := PackedVector3Array()
 var _pn := PackedVector3Array()
@@ -175,7 +176,7 @@ func face(pts: Array, n: Vector3, col: Color) -> void:
 	var ux := Vector3.UP.cross(n)
 	ux = ux.normalized() if ux.length() > 0.2 else Vector3.RIGHT
 	var uy := n.cross(ux).normalized()
-	var off := Vector2(rng.randf(), rng.randf())
+	var off := Vector2.ZERO if uv_lock else Vector2(rng.randf(), rng.randf())
 	var h := 0.0
 	if pts.size() == 4:
 		h = (pts[3] - a).length()

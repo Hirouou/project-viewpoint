@@ -24,6 +24,7 @@ var trigger: Node3D
 var breech_door: Node3D
 var furnace_door: Node3D
 var peri_tube: Node3D
+var mg_trigger: Node3D
 var needles := {}  # name -> Node3D rotating around local Z
 var lamps := {}  # name -> MeshInstance3D
 var shells_ap: Array[Node3D] = []
@@ -589,6 +590,25 @@ func _build_commander() -> void:
 	Parts.bolts(pk, Kit.xf(Vector3(0, -0.03, 0.1)), 0.27, 0.19, 0.009, 0.02)
 	_mesh(peri_tube, pk)
 	_clickable(peri_tube, "periscope", Vector3(0.6, 0.4, 0.4))
+	# machine gun controls hang from the periscope, so gun and eye turn together
+	var mk := Kit.new(78, Kit.T_IRON, 2.0, 0.006)
+	mk.boxp(Vector3(-0.42, -0.12, -0.06), Vector3(0.16, 0.20, 0.22), Kit.OLIVE)
+	mk.boxp(Vector3(-0.42, -0.015, -0.06), Vector3(0.175, 0.02, 0.235), Kit.OLIVE * 0.7)
+	mk.pipe([Vector3(-0.34, -0.12, -0.08), Vector3(-0.22, 0.0, -0.08), Vector3(-0.09, 0.08, -0.06)], 0.022, Kit.IRON, 6)
+	mk.tex = Kit.T_BRASS
+	for i in 9:
+		var f := i / 8.0
+		var c := Vector3(-0.37, -0.01, -0.04).lerp(Vector3(-0.08, 0.10, -0.04), f) + Vector3(0, 0.05, 0) * sin(f * PI)
+		mk.lathe(Kit.xf(c, Vector3(-H, 0, 0)), [Vector2(0.009, -0.04), Vector2(0.009, 0.025), Vector2(0.002, 0.05)], 6, Kit.BRASS)
+	_mesh(peri_tube, mk)
+	mg_trigger = _part(peri_tube, Vector3(0.25, -0.14, 0.045))
+	var tk := Kit.new(79, Kit.T_PAINT, 2.0, 0.004)
+	tk.boxp(Vector3(0, -0.03, 0.01), Vector3(0.022, 0.07, 0.018), Kit.RED)
+	_mesh(mg_trigger, tk)
+	_clickable(mg_trigger, "mg_trigger", Vector3(0.14, 0.24, 0.16), Vector3(0, -0.05, 0))
+	var belt := _part(peri_tube, Vector3(-0.42, -0.12, -0.06))
+	_clickable(belt, "mg_belt", Vector3(0.22, 0.26, 0.26))
+	_gauge(Kit.xf(Vector3(-1.12, 1.86, 1.12)), 0.05, "mg_heat", 0.7)
 	# plotting table
 	var tt := Kit.xf(Vector3(-1.45, 0.98, 0.52), Vector3(0.42, 0, 0))
 	k.tex = Kit.T_WOOD
