@@ -351,7 +351,7 @@ func render(dt: float) -> void:
 		var e: Dictionary = enemies[id]
 		var v: Node3D = visuals.get(id)
 		if v == null:
-			v = _make_creature(id) if e.type == CREATURE else _make_turret(id)
+			v = Monsters.creature(id, rng) if e.type == CREATURE else Monsters.gun_heap(id, rng)
 			add_child(v)
 			visuals[id] = v
 		v.position = e.pos
@@ -379,78 +379,3 @@ func render(dt: float) -> void:
 				anim.position.y = lerpf(anim.position.y, -1.5, 1.0 - exp(-1.0 * dt))
 				var eye: Node3D = v.get_meta("eye")
 				eye.visible = false
-
-
-func _make_creature(id: int) -> Node3D:
-	var root := Node3D.new()
-	var anim := Node3D.new()
-	root.add_child(anim)
-	var k := Kit.new(id)
-	k.var_amt = 0.15
-	var skin := Kit.FLESH * rng.randf_range(0.75, 1.0)
-	# hunched torso with scrap plates bolted on the back
-	k.box(Kit.xf(Vector3(0, 1.15, 0.1), Vector3(0.6, 0, 0)), Vector3(0.55, 0.5, 1.1), skin)
-	k.box(Kit.xf(Vector3(0, 1.32, 0.15), Vector3(0.6, 0.1, 0)), Vector3(0.62, 0.08, 0.7), Kit.RUST)
-	k.box(Kit.xf(Vector3(0.05, 1.42, 0.45), Vector3(0.9, -0.2, 0.2)), Vector3(0.5, 0.07, 0.4), Kit.RUST_DARK)
-	k.box(Kit.xf(Vector3(0, 1.1, -0.1), Vector3(0.6, 0, 0)), Vector3(0.45, 0.2, 0.4), Kit.BLOOD)
-	k.rod(Vector3(0.2, 1.45, 0.3), Vector3(0.35, 1.9, 0.6), 0.04, Kit.IRON)
-	k.rod(Vector3(-0.15, 1.45, 0.4), Vector3(-0.3, 1.8, 0.8), 0.04, Kit.IRON)
-	# long head with a jaw
-	k.box(Kit.xf(Vector3(0, 1.05, -0.65), Vector3(0.3, 0, 0)), Vector3(0.32, 0.34, 0.5), skin * 0.9)
-	k.box(Kit.xf(Vector3(0, 0.88, -0.75), Vector3(0.5, 0, 0)), Vector3(0.28, 0.08, 0.42), Kit.BLOOD)
-	for tx in [-0.08, 0.0, 0.08]:
-		k.boxp(Vector3(tx, 0.95, -0.95), Vector3(0.03, 0.08, 0.03), Kit.CREAM)
-	k.instance(anim)
-	var g := Kit.new(id + 1)
-	g.boxp(Vector3(0.07, 1.16, -0.9), Vector3(0.1, 0.08, 0.05), Color(1.0, 0.85, 0.3))
-	g.instance(anim, true)
-	var limbs := []
-	for s in [-1, 1]:
-		for fz in [-0.35, 0.45]:
-			var l := Node3D.new()
-			anim.add_child(l)
-			l.position = Vector3(s * 0.3, 1.05, fz)
-			var lk := Kit.new(id + 7)
-			lk.rod(Vector3.ZERO, Vector3(s * 0.25, -0.5, -0.1), 0.09, skin * 0.85)
-			lk.rod(Vector3(s * 0.25, -0.5, -0.1), Vector3(s * 0.2, -1.05, -0.2), 0.07, skin * 0.7)
-			lk.boxp(Vector3(s * 0.2, -1.07, -0.28), Vector3(0.12, 0.05, 0.2), Kit.BLOOD)
-			lk.instance(l)
-			limbs.append(l)
-	root.set_meta("anim", anim)
-	root.set_meta("limbs", limbs)
-	return root
-
-
-func _make_turret(id: int) -> Node3D:
-	var root := Node3D.new()
-	var anim := Node3D.new()
-	root.add_child(anim)
-	var k := Kit.new(id + 300)
-	k.snow_tops = true
-	for i in 10:
-		var a := rng.randf() * TAU
-		var r := rng.randf_range(0.5, 2.2)
-		k.boxp(Vector3(cos(a) * r, rng.randf_range(0.3, 1.6), sin(a) * r), Vector3(1.4, 0.8, 1.2), Kit.RUST * rng.randf_range(0.6, 1.2), Vector3(rng.randf(), rng.randf(), rng.randf()))
-	k.cyl(Kit.xf(Vector3(0, 2.6, 0)), 1.2, 0.9, 1.6, 7, Kit.RUST_DARK)
-	k.cyl(Kit.xf(Vector3(0, 3.6, 0)), 1.0, 0.7, 0.8, 7, Kit.IRON)
-	k.cyl(Kit.xf(Vector3(0, 4.0, -2.0), Vector3(PI * 0.5, 0, 0)), 0.16, 0.2, 3.4, 6, Kit.IRON * 1.3)
-	k.boxp(Vector3(0, 4.0, -3.8), Vector3(0.45, 0.45, 0.4), Kit.IRON)
-	for i in 4:
-		k.rod(Vector3(rng.randf_range(-1, 1), 3.4, rng.randf_range(-1, 1)), Vector3(rng.randf_range(-1.6, 1.6), 5.5, rng.randf_range(-1.6, 1.6)), 0.06, Kit.WOOD * 0.6)
-	k.box(Kit.xf(Vector3(0, 3.0, -0.8), Vector3(0.2, 0, 0)), Vector3(1.6, 1.0, 0.1), Kit.FLESH * 0.6)
-	k.instance(anim)
-	var eye := Node3D.new()
-	anim.add_child(eye)
-	var g := Kit.new(id + 301)
-	g.boxp(Vector3(0.4, 3.9, -0.7), Vector3(0.25, 0.25, 0.1), Color(1.0, 0.1, 0.05))
-	g.instance(eye, true)
-	var l := OmniLight3D.new()
-	l.light_color = Color(1, 0.1, 0.05)
-	l.omni_range = 7
-	l.light_energy = 1.5
-	l.light_cull_mask = 1
-	eye.add_child(l)
-	l.position = Vector3(0.4, 3.9, -1.2)
-	root.set_meta("anim", anim)
-	root.set_meta("eye", eye)
-	return root

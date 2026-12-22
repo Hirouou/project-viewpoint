@@ -155,16 +155,15 @@ func _connected(closed: Dictionary) -> bool:
 
 
 # ------------------------------------------------------------------ building
+const FAR := 185.0  # everything past this is lost in the haze
+
+
 func build(root: Node3D) -> void:
-	var rows := {}
 	for bl in blocks:
-		var row: int = bl.j
-		if not rows.has(row):
-			rows[row] = [Kit.new(row * 31 + 5), Kit.new(row * 17 + 3)]
-			rows[row][0].snow_tops = true
-			rows[row][0].grime_h = 3.0
-		var k: Kit = rows[row][0]
-		var g: Kit = rows[row][1]
+		var k := Kit.new(bl.j * 31 + bl.i * 7 + 5, Kit.T_CONCRETE, 0.3, 0.05)
+		var g := Kit.new(bl.j * 17 + bl.i + 3)
+		k.snow_tops = true
+		k.grime_h = 3.5
 		match bl.kind:
 			"panel":
 				_panel_block(k, g, bl.rect)
@@ -176,14 +175,11 @@ func build(root: Node3D) -> void:
 				_yard(k, g, bl.rect)
 			"tower":
 				_tower(k, g, bl.rect)
-	for row in rows:
-		rows[row][0].instance(root)
-		if not rows[row][1].empty():
-			rows[row][1].instance(root, true)
-	var props := Kit.new(99)
+		_place(root, k, g)
+	_streets(root)
+	var props := Kit.new(99, Kit.T_CONCRETE, 0.2, 0.08)
 	props.snow_tops = true
 	var glow := Kit.new(98)
-	_streets(props, glow)
 	_backdrop(props)
 	_station(props, glow, root)
 	props.instance(root)
@@ -191,47 +187,134 @@ func build(root: Node3D) -> void:
 	_ground(root)
 
 
-func _window_rows(k: Kit, g: Kit, t: Transform3D, w: float, floors: int, depth: float, dark: Color) -> void:
-	var cols := int(w / 3.1)
-	for f in floors:
-		for c in cols:
-			var x := -w * 0.5 + 1.55 + c * 3.1
-			var y := 1.8 + f * 3.0
-			for side in [-1, 1]:
-				var p := t * Vector3(x, y, side * (depth * 0.5 + 0.03))
-				var lit := rng.randf() < 0.035
-				var broken := rng.randf() < 0.25
-				var col := dark if not broken else Color(0.03, 0.03, 0.03)
-				var tw := Transform3D(t.basis, p)
-				if lit:
-					g.box(tw, Vector3(1.2, 1.4, 0.06), Color(1.0, 0.66, 0.3))
-				else:
-					k.box(tw, Vector3(1.2, 1.4, 0.06), col)
-				if rng.randf() < 0.12 and f > 0:
-					k.box(Transform3D(t.basis, t * Vector3(x, y - 1.0, side * (depth * 0.5 + 0.6))), Vector3(2.4, 0.15, 1.2), Kit.CONCRETE * 0.9)
-					k.box(Transform3D(t.basis, t * Vector3(x, y - 0.5, side * (depth * 0.5 + 1.15))), Vector3(2.4, 0.9, 0.08), Kit.RUST)
+func _place(root: Node3D, k: Kit, g: Kit) -> void:
+	for a in [k, g]:
+		if not a.empty():
+			var mi: MeshInstance3D = a.instance(root, a == g)
+			mi.visibility_range_end = FAR
+
+
+func _sub(t: Transform3D, p: Vector3, rot := Vector3.ZERO) -> Transform3D:
+	return t * Kit.xf(p, rot)
+
+
+## One window: recessed dark glass, sill, and signs of life or damage.
+func _window(k: Kit, g: Kit, t: Transform3D, w: float, h: float, wall: Color) -> void:
+	# t: on the wall face, +Z outwards
+	var roll := rng.randf()
+	k.tex = Kit.T_PLAIN
+	if roll < 0.022:
+		g.box(_sub(t, Vector3(0, 0, 0.0)), Vector3(w, h, 0.05), Color(0.85, 0.50, 0.20))
+	elif roll < 0.16:
+		k.tex = Kit.T_WOOD
+		for i in 3:
+			k.box(_sub(t, Vector3(0, (i - 1) * h * 0.32, 0.05), Vector3(0, 0, rng.randf_range(-0.16, 0.16))), Vector3(w * 1.1, h * 0.24, 0.05), Kit.WOOD * rng.randf_range(0.55, 0.9))
+	else:
+		var c := Color(0.10, 0.12, 0.14) if roll < 0.6 else Color(0.025, 0.025, 0.03)
+		k.face([t * Vector3(-w / 2, -h / 2, 0.02), t * Vector3(w / 2, -h / 2, 0.02), t * Vector3(w / 2, h / 2, 0.02), t * Vector3(-w / 2, h / 2, 0.02)], t.basis.z, c)
+		if roll < 0.6:
+			k.tex = Kit.T_WOOD
+			k.box(_sub(t, Vector3(w * 0.12, 0, 0.04)), Vector3(0.07, h, 0.05), Color(0.42, 0.40, 0.36))
+			k.box(_sub(t, Vector3(0, h * 0.22, 0.04)), Vector3(w, 0.06, 0.05), Color(0.42, 0.40, 0.36))
+		elif roll > 0.88:
+			# soot licking up the wall from a burnt-out flat
+			k.tex = Kit.T_COAL
+			k.face([t * Vector3(-w * 0.55, h * 0.5, 0.015), t * Vector3(w * 0.55, h * 0.5, 0.015), t * Vector3(w * 0.75, h * 1.0, 0.015), t * Vector3(w * 0.1, h * 1.45, 0.015), t * Vector3(-w * 0.6, h * 0.95, 0.015)], t.basis.z, wall * 0.30)
+	k.tex = Kit.T_CONCRETE
+	k.box(_sub(t, Vector3(0, -h / 2 - 0.05, 0.09)), Vector3(w * 1.15, 0.10, 0.2), wall * 0.95)
 
 
 func _panel(k: Kit, g: Kit, t: Transform3D, w: float, d: float, floors: int) -> void:
-	var h := floors * 3.0 + 0.6
-	var tint := rng.randf_range(0.85, 1.1)
-	var wall := Color(0.52 * tint, 0.5 * tint, 0.47 * tint)
-	if rng.randf() < 0.3:
-		wall = Color(0.55, 0.47, 0.38) * tint
-	k.box(Transform3D(t.basis, t * Vector3(0, h * 0.5, 0)), Vector3(w, h, d), wall)
-	for f in floors:
-		k.box(Transform3D(t.basis, t * Vector3(0, 0.3 + f * 3.0, 0)), Vector3(w + 0.15, 0.18, d + 0.15), wall * 0.8)
-	k.box(Transform3D(t.basis, t * Vector3(0, h + 0.25, 0)), Vector3(w + 0.3, 0.5, d + 0.3), wall * 0.75)
-	_window_rows(k, g, t, w, floors, d, Color(0.07, 0.08, 0.09))
-	# entrance + rooftop junk
-	k.box(Transform3D(t.basis, t * Vector3(0, 1.2, d * 0.5 + 0.3)), Vector3(2.0, 2.4, 0.6), Color(0.1, 0.09, 0.08))
-	k.box(Transform3D(t.basis, t * Vector3(0, 2.6, d * 0.5 + 1.0)), Vector3(3.0, 0.2, 2.0), wall * 0.7)
-	if rng.randf() < 0.6:
-		k.box(Transform3D(t.basis, t * Vector3(rng.randf_range(-w * 0.3, w * 0.3), h + 1.2, 0)), Vector3(2.5, 1.8, 2.5), wall * 0.8)
-	if rng.randf() < 0.5:
+	var fh := 3.0
+	var h := floors * fh + 0.6
+	var wall: Color = [Color(0.50, 0.49, 0.47), Color(0.46, 0.45, 0.45), Color(0.54, 0.48, 0.42), Color(0.42, 0.45, 0.46)][rng.randi() % 4] * rng.randf_range(0.85, 1.05)
+	k.tex = Kit.T_CONCRETE
+	k.box(_sub(t, Vector3(0, h * 0.5, 0)), Vector3(w, h, d), wall)
+	k.box(_sub(t, Vector3(0, 0.4, 0)), Vector3(w + 0.3, 0.8, d + 0.3), wall * 0.6)
+	k.box(_sub(t, Vector3(0, h + 0.2, 0)), Vector3(w + 0.5, 0.45, d + 0.5), wall * 0.7)
+	var cols := int(w / 3.1)
+	for side in [1, -1]:
+		var st := t * Transform3D(Basis(Vector3.UP, 0.0 if side > 0 else PI), Vector3.ZERO) * Kit.xf(Vector3(0, 0, d * 0.5))
+		k.tex = Kit.T_CONCRETE
+		for f in floors:
+			k.box(_sub(st, Vector3(0, 0.62 + f * fh, 0.03)), Vector3(w, 0.10, 0.08), wall * 0.72)
+		for c in cols + 1:
+			k.box(_sub(st, Vector3(-w * 0.5 + c * w / cols, h * 0.5, 0.03)), Vector3(0.10, h, 0.07), wall * 0.72)
+		# a shell hole eats part of the facade
+		var hc := Vector2(rng.randf_range(-w * 0.35, w * 0.35), rng.randf_range(3.5, h - 2.0))
+		var hr := rng.randf_range(1.6, 3.2) if rng.randf() < 0.4 else 0.0
+		if hr > 0.0:
+			_shell_hole(k, st, hc, hr, wall)
+		var stack := rng.randi() % cols
+		for f in floors:
+			for c in cols:
+				var x := -w * 0.5 + (c + 0.5) * w / cols
+				var y := 2.0 + f * fh
+				if hr > 0.0 and Vector2(x, y).distance_to(hc) < hr + 0.5:
+					continue
+				if f == 0 and side > 0 and c == cols / 2:
+					k.tex = Kit.T_RUST
+					k.box(_sub(st, Vector3(x, 1.15, 0.05)), Vector3(1.5, 2.3, 0.1), Kit.RUST_DARK * 0.6)
+					k.tex = Kit.T_CONCRETE
+					k.box(_sub(st, Vector3(x, 2.6, 0.9)), Vector3(2.8, 0.2, 1.8), wall * 0.7)
+					k.boxp(st * Vector3(x, 0.1, 0.9), Vector3(2.4, 0.3, 2.4), wall * 0.6)
+					continue
+				_window(k, g, _sub(st, Vector3(x, y, 0.02)), 1.3, 1.45, wall)
+				if f > 0 and (c == stack or c == (stack + 3) % cols) and rng.randf() < 0.85:
+					_balcony(k, _sub(st, Vector3(x, y - 1.0, 0)), wall)
+		# downpipe with icicles at the gutter
+		k.tex = Kit.T_IRON
+		k.pipe([st * Vector3(w * 0.5 - 0.4, h, 0.14), st * Vector3(w * 0.5 - 0.4, 0.5, 0.14)], 0.07, Kit.RUST_DARK, 5)
+		k.tex = Kit.T_SNOW
+		for i in 9:
+			var ix := rng.randf_range(-w * 0.5, w * 0.5)
+			k.pipe([st * Vector3(ix, h, 0.22), st * Vector3(ix, h - rng.randf_range(0.4, 1.3), 0.22)], 0.06, Kit.SNOW * 0.9, 4, 0.005)
+	# roof clutter
+	k.tex = Kit.T_CONCRETE
+	k.box(_sub(t, Vector3(rng.randf_range(-w * 0.3, w * 0.3), h + 1.3, 0)), Vector3(2.6, 2.0, 2.6), wall * 0.75)
+	for i in 3:
+		k.tex = Kit.T_BRICK
+		k.box(_sub(t, Vector3(rng.randf_range(-w * 0.42, w * 0.42), h + 0.9, rng.randf_range(-2.5, 2.5))), Vector3(0.7, 1.5, 0.7), Color(0.46, 0.34, 0.29))
+	k.tex = Kit.T_IRON
+	for i in 2:
 		var ax := rng.randf_range(-w * 0.4, w * 0.4)
-		k.rod(t * Vector3(ax, h, 0), t * Vector3(ax, h + 4.0, 0), 0.12, Kit.IRON)
-		k.rod(t * Vector3(ax - 1.2, h + 3.5, 0), t * Vector3(ax + 1.2, h + 3.5, 0), 0.08, Kit.IRON)
+		var top := t * Vector3(ax + rng.randf_range(-0.5, 0.5), h + rng.randf_range(3.0, 5.0), 0)
+		k.pipe([t * Vector3(ax, h, 0), top], 0.05, Kit.IRON, 4)
+		for a in 3:
+			k.box(Transform3D(t.basis, top - Vector3(0, a * 0.45, 0)), Vector3(1.8 - a * 0.3, 0.05, 0.05), Kit.IRON)
+
+
+func _shell_hole(k: Kit, st: Transform3D, c: Vector2, r: float, wall: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in 11:
+		var a := TAU * i / 11
+		pts.append(c + Vector2(cos(a), sin(a) * 0.8) * r * rng.randf_range(0.72, 1.1))
+	k.tex = Kit.T_COAL
+	k.extrude(_sub(st, Vector3(0, 0, 0.02)), pts, 0.14, Color(0.045, 0.043, 0.045))
+	k.tex = Kit.T_CONCRETE
+	for i in 11:
+		var p := pts[i]
+		k.box(_sub(st, Vector3(p.x, p.y, 0.05), Vector3(rng.randf(), rng.randf(), rng.randf() * 3)), Vector3(0.7, 0.5, 0.35) * rng.randf_range(0.6, 1.2), wall * rng.randf_range(0.6, 0.9))
+	# floor slab edge and bent rebar inside
+	k.box(_sub(st, Vector3(c.x, c.y - r * 0.15, 0.08)), Vector3(r * 1.5, 0.22, 0.12), wall * 0.55)
+	k.tex = Kit.T_RUST
+	for i in 7:
+		var p: Vector2 = pts[rng.randi() % 11]
+		var q := p.lerp(c, 0.45)
+		k.pipe([st * Vector3(p.x, p.y, 0.1), st * Vector3(q.x, q.y, 0.35), st * Vector3(q.x + rng.randf_range(-0.4, 0.4), q.y - 0.5, 0.7)], 0.025, Kit.RUST_DARK, 3)
+
+
+func _balcony(k: Kit, t: Transform3D, wall: Color) -> void:
+	k.tex = Kit.T_CONCRETE
+	k.box(_sub(t, Vector3(0, 0, 0.6)), Vector3(2.3, 0.14, 1.2), wall * 0.8)
+	if rng.randf() < 0.5:
+		k.tex = Kit.T_RUST
+		k.box(_sub(t, Vector3(0, 0.5, 1.15), Vector3(rng.randf_range(-0.05, 0.12), 0, 0)), Vector3(2.3, 0.85, 0.05), Kit.RUST * 0.9)
+	else:
+		k.tex = Kit.T_IRON
+		for i in 6:
+			k.box(_sub(t, Vector3(-1.05 + i * 0.42, 0.5, 1.15)), Vector3(0.04, 0.9, 0.04), Kit.IRON)
+		k.box(_sub(t, Vector3(0, 0.95, 1.15)), Vector3(2.3, 0.06, 0.06), Kit.IRON)
 
 
 func _panel_block(k: Kit, g: Kit, r: Rect2) -> void:
@@ -243,57 +326,102 @@ func _panel_block(k: Kit, g: Kit, r: Rect2) -> void:
 	else:
 		_panel(k, g, Kit.xf(Vector3(c.x - 6.5, 0, c.y), Vector3(0, PI * 0.5, 0)), 22, 10, floors)
 		_panel(k, g, Kit.xf(Vector3(c.x + 6.5, 0, c.y), Vector3(0, -PI * 0.5, 0)), 22, 10, rng.randi_range(3, 6))
-	_rubble(k, c, 10.0, 6)
+	_rubble(k, c, 11.5, 12)
 
 
 func _ruin_block(k: Kit, g: Kit, r: Rect2) -> void:
 	var c := r.get_center()
-	var rot := 0.0 if rng.randf() < 0.5 else PI * 0.5
-	var t := Kit.xf(Vector3(c.x, 0, c.y), Vector3(0, rot, 0))
+	var t := Kit.xf(Vector3(c.x, 0, c.y), Vector3(0, 0.0 if rng.randf() < 0.5 else PI * 0.5, 0))
 	var w := 22.0
-	var d := 12.0
+	var d := 14.0
 	var cols := 7
+	var cw := w / cols
 	var burnt := rng.randf() < 0.5
-	var wall := Color(0.46, 0.45, 0.43) if not burnt else Color(0.2, 0.18, 0.17)
+	var brick := rng.randf() < 0.5
+	var wt := Kit.T_BRICK if brick else Kit.T_CONCRETE
+	var wall := Color(0.50, 0.38, 0.33) if brick else Color(0.48, 0.47, 0.45)
+	if burnt:
+		wall *= 0.55
+	var hts := []
+	var cur := rng.randi_range(2, 5)
+	for i in cols:
+		cur = clampi(cur + rng.randi_range(-2, 2), 0, 6)
+		hts.append(cur)
 	for ci in cols:
-		var x := -w * 0.5 + w / cols * (ci + 0.5)
-		var floors := rng.randi_range(0, 5)
-		var hh := floors * 3.0 + rng.randf_range(0.5, 2.5)
-		if hh < 0.8:
-			continue
-		k.box(Transform3D(t.basis, t * Vector3(x, hh * 0.5, -d * 0.5 + 0.3)), Vector3(w / cols, hh, 0.6), wall * rng.randf_range(0.85, 1.1))
-		if rng.randf() < 0.7:
-			k.box(Transform3D(t.basis, t * Vector3(x, hh * 0.4, d * 0.5 - 0.3)), Vector3(w / cols, hh * 0.8, 0.6), wall * rng.randf_range(0.85, 1.1))
-		for f in floors:
-			if rng.randf() < 0.6:
-				k.box(Transform3D(t.basis, t * Vector3(x, 3.0 * (f + 1), 0)), Vector3(w / cols, 0.25, d - 1.2), wall * 0.7)
-			k.box(Transform3D(t.basis, t * Vector3(x, 1.8 + f * 3.0, -d * 0.5)), Vector3(1.1, 1.3, 0.1), Color(0.03, 0.03, 0.03))
-		for b in 3:
-			var bx := x + rng.randf_range(-1.2, 1.2)
-			k.rod(t * Vector3(bx, hh, -d * 0.5 + 0.3), t * Vector3(bx + rng.randf_range(-0.6, 0.6), hh + rng.randf_range(0.6, 1.8), -d * 0.5 + 0.3), 0.06, Kit.RUST_DARK)
-	_rubble(k, c, 11.0, 22)
-	if burnt and rng.randf() < 0.5:
-		g.box(Kit.xf(Vector3(c.x + rng.randf_range(-5, 5), 0.3, c.y + rng.randf_range(-3, 3))), Vector3(1.4, 0.4, 1.0), Color(1.0, 0.35, 0.08))
+		var x := -w * 0.5 + cw * (ci + 0.5)
+		for side in [-1, 1]:
+			var floors: int = hts[ci] if side < 0 else maxi(hts[cols - 1 - ci] - 1, 0)
+			var z: float = side * (d * 0.5 - 0.3)
+			for f in floors + 1:
+				var y := f * 3.0
+				var last := f == floors
+				# piers and spandrels leave real, see-through window openings
+				k.tex = wt
+				var ph := 3.0 if not last else rng.randf_range(0.4, 2.6)
+				for s in [-1, 1]:
+					var hh := ph if not last else ph * rng.randf_range(0.4, 1.0)
+					k.box(_sub(t, Vector3(x + s * cw * 0.36, y + hh * 0.5, z)), Vector3(cw * 0.285, hh, 0.6), wall)
+				k.box(_sub(t, Vector3(x, y + 0.5, z)), Vector3(cw * 0.46, 1.0, 0.5), wall * 0.9)
+				if not last:
+					k.box(_sub(t, Vector3(x, y + 2.78, z)), Vector3(cw * 0.46, 0.44, 0.5), wall * 0.9)
+					if side < 0 and rng.randf() < 0.55:
+						k.tex = Kit.T_CONCRETE
+						k.box(_sub(t, Vector3(x, y + 3.0, -d * 0.18), Vector3(rng.randf_range(-0.06, 0.16), 0, 0)), Vector3(cw, 0.24, d * rng.randf_range(0.35, 0.6)), Kit.CONCRETE * 0.7)
+				else:
+					k.tex = Kit.T_RUST
+					for b in 3:
+						var p := t * Vector3(x + rng.randf_range(-1.3, 1.3), y + ph * 0.4, z)
+						k.pipe([p, p + Vector3(rng.randf_range(-0.2, 0.2), ph * 0.6 + 0.5, 0), p + Vector3(rng.randf_range(-0.8, 0.8), ph * 0.6 + rng.randf_range(0.8, 1.6), rng.randf_range(-0.5, 0.5))], 0.03, Kit.RUST_DARK, 3)
+	# leaning beams and a rubble slope
+	for i in 5:
+		k.tex = Kit.T_WOOD if i % 2 else Kit.T_RUST
+		var a := t * Vector3(rng.randf_range(-9, 9), 0.2, rng.randf_range(-3, 7))
+		k.rod(a, a + Vector3(rng.randf_range(-4, 4), rng.randf_range(2, 6), rng.randf_range(-3, 3)), 0.24, Kit.RUST_DARK if i % 2 == 0 else Kit.WOOD * 0.5)
+	_rubble(k, c, 11.5, 46)
+	if burnt and rng.randf() < 0.6:
+		var p := Vector3(c.x + rng.randf_range(-5, 5), 0.5, c.y + rng.randf_range(-3, 3))
+		for i in 8:
+			g.ball(Kit.xf(p + Vector3(rng.randf_range(-0.8, 0.8), rng.randf() * 0.3, rng.randf_range(-0.8, 0.8))), Vector3(0.3, 0.2, 0.3), Color(1.0, rng.randf_range(0.2, 0.5), 0.06), 5, 3)
+
+
+func _rock(k: Kit, p: Vector3, s: float, col: Color) -> void:
+	var sh := Vector3(s * rng.randf_range(0.4, 0.7), s * rng.randf_range(0.2, 0.42), s * rng.randf_range(0.35, 0.6))
+	if rng.randf() < 0.5:
+		k.box(Kit.xf(p, Vector3(rng.randf_range(-0.6, 0.6), rng.randf() * 3, rng.randf_range(-0.6, 0.6))), sh * 1.6, col)
+	else:
+		k.ball(Kit.xf(p, Vector3(rng.randf() * 3, rng.randf() * 3, 0)), sh, col, 5, 3)
 
 
 func _rubble(k: Kit, c: Vector2, rad: float, n: int) -> void:
 	for i in n:
 		var p := c + Vector2(rng.randf_range(-rad, rad), rng.randf_range(-rad, rad))
-		var s := rng.randf_range(0.6, 2.2)
-		k.boxp(Vector3(p.x, s * 0.3, p.y), Vector3(s, s * 0.6, s * rng.randf_range(0.6, 1.4)), Kit.CONCRETE * rng.randf_range(0.6, 1.0), Vector3(rng.randf_range(-0.5, 0.5), rng.randf(), rng.randf_range(-0.5, 0.5)))
+		var s := rng.randf_range(0.5, 2.0)
+		k.tex = Kit.T_BRICK if rng.randf() < 0.25 else Kit.T_CONCRETE
+		_rock(k, Vector3(p.x, s * 0.14, p.y), s, Kit.CONCRETE * rng.randf_range(0.6, 0.95))
 
 
-func _house(k: Kit, pos: Vector3, rot: float) -> void:
+func _house(k: Kit, g: Kit, pos: Vector3, rot: float) -> void:
 	var t := Kit.xf(pos, Vector3(0, rot, 0))
-	var wall := Kit.WOOD * rng.randf_range(0.7, 1.2)
-	if rng.randf() < 0.4:
-		wall = Color(0.36, 0.42, 0.4) * rng.randf_range(0.7, 1.1)
-	k.box(Transform3D(t.basis, t * Vector3(0, 1.5, 0)), Vector3(6, 3, 5), wall)
-	var roof := PackedVector2Array([Vector2(-3.6, 0), Vector2(3.6, 0), Vector2(0, 2.4)])
-	k.extrude(Transform3D(t.basis, t * Vector3(0, 3.0, 0)), roof, 5.6, Color(0.22, 0.2, 0.2))
-	k.box(Transform3D(t.basis, t * Vector3(-1.5, 1.6, 2.52)), Vector3(1.0, 1.0, 0.08), Color(0.05, 0.05, 0.05))
-	k.box(Transform3D(t.basis, t * Vector3(1.2, 1.1, 2.52)), Vector3(1.0, 2.2, 0.08), Color(0.15, 0.1, 0.07))
-	k.box(Transform3D(t.basis, t * Vector3(1.8, 4.4, -1.0)), Vector3(0.6, 1.6, 0.6), Color(0.3, 0.2, 0.17))
+	var wall: Color = [Color(0.40, 0.30, 0.21), Color(0.34, 0.40, 0.38), Color(0.44, 0.40, 0.33)][rng.randi() % 3] * rng.randf_range(0.7, 1.05)
+	k.tex = Kit.T_WOOD
+	for i in 7:
+		k.box(_sub(t, Vector3(0, 0.35 + i * 0.41, 0)), Vector3(6.0 + (i % 2) * 0.12, 0.40, 5.0 + (i % 2) * 0.12), wall)
+	k.tex = Kit.T_CONCRETE
+	k.box(_sub(t, Vector3(0, 0.1, 0)), Vector3(6.4, 0.4, 5.4), Kit.CONCRETE * 0.6)
+	k.tex = Kit.T_WOOD
+	k.extrude(_sub(t, Vector3(0, 2.98, 0)), PackedVector2Array([Vector2(-3.0, 0), Vector2(3.0, 0), Vector2(0, 2.2)]), 5.0, wall * 0.8)
+	var sag := rng.randf_range(0.0, 0.14)
+	for s in [-1, 1]:
+		k.tex = Kit.T_RUST
+		k.box(_sub(t, Vector3(s * 1.75, 4.0 - sag, 0), Vector3(0, 0, -s * (0.63 + sag))), Vector3(4.3, 0.10, 6.0), Kit.RUST_DARK * 0.8)
+	_window(k, g, _sub(t, Vector3(-1.6, 1.8, 2.60)), 1.1, 1.1, wall)
+	_window(k, g, _sub(t, Vector3(0.2, 3.9, 2.55)), 0.7, 0.7, wall)
+	_window(k, g, _sub(t, Vector3(3.10, 1.8, 0.5), Vector3(0, PI * 0.5, 0)), 1.1, 1.1, wall)
+	k.tex = Kit.T_WOOD
+	k.box(_sub(t, Vector3(1.3, 1.25, 2.60)), Vector3(1.0, 2.1, 0.08), wall * 0.5)
+	k.box(_sub(t, Vector3(1.3, 2.55, 3.1), Vector3(0.3, 0, 0)), Vector3(1.9, 0.08, 1.3), wall * 0.6)
+	k.tex = Kit.T_BRICK
+	k.box(_sub(t, Vector3(1.5, 4.6, -1.2)), Vector3(0.7, 2.4, 0.7), Color(0.48, 0.35, 0.30))
 
 
 func _houses(k: Kit, g: Kit, r: Rect2) -> void:
@@ -301,145 +429,218 @@ func _houses(k: Kit, g: Kit, r: Rect2) -> void:
 	for dx in [-6.0, 6.0]:
 		for dz in [-6.0, 6.0]:
 			if rng.randf() < 0.85:
-				_house(k, Vector3(c.x + dx, 0, c.y + dz), (PI if dz < 0 else 0.0) + rng.randf_range(-0.1, 0.1))
+				_house(k, g, Vector3(c.x + dx, 0, c.y + dz), (PI if dz < 0 else 0.0) + rng.randf_range(-0.1, 0.1))
 	_fence(k, r)
-	if rng.randf() < 0.3:
-		g.box(Kit.xf(Vector3(c.x - 7.5, 1.6, c.y + 8.55)), Vector3(1.0, 1.0, 0.06), Color(1.0, 0.7, 0.35))
+	_dead_tree(k, Vector3(c.x, 0, c.y))
 
 
 func _fence(k: Kit, r: Rect2) -> void:
+	k.tex = Kit.T_WOOD
 	var p := r.position
 	var s := r.size
 	var corners := [p, p + Vector2(s.x, 0), p + s, p + Vector2(0, s.y)]
 	for i in 4:
 		var a: Vector2 = corners[i]
 		var b: Vector2 = corners[(i + 1) % 4]
-		var n := int(a.distance_to(b) / 2.0)
+		var yaw := 0.0 if i % 2 == 0 else PI * 0.5
+		var n := int(a.distance_to(b) / 0.5)
+		var gap := rng.randi() % n
 		for j in n:
-			if rng.randf() < 0.15:
+			if absi(j - gap) < 4 or rng.randf() < 0.12:
 				continue
 			var q := a.lerp(b, (j + 0.5) / n)
-			k.boxp(Vector3(q.x, 0.7, q.y), Vector3(0.15, 1.4, 0.15), Kit.WOOD * 0.7, Vector3(rng.randf_range(-0.15, 0.15), 0, rng.randf_range(-0.15, 0.15)))
-		k.rod(Vector3(a.x, 1.0, a.y), Vector3(b.x, 1.0, b.y), 0.08, Kit.WOOD * 0.6)
+			k.boxp(Vector3(q.x, 0.8, q.y), Vector3(0.36, rng.randf_range(1.3, 1.8), 0.05), Kit.WOOD * rng.randf_range(0.5, 0.75), Vector3(rng.randf_range(-0.08, 0.08), yaw, rng.randf_range(-0.09, 0.09)))
 
 
 func _dead_tree(k: Kit, pos: Vector3) -> void:
-	var h := rng.randf_range(4, 8)
-	k.cyl(Kit.xf(pos + Vector3(0, h * 0.5, 0)), 0.25, 0.08, h, 5, Color(0.15, 0.12, 0.1))
-	for b in 5:
-		var y := rng.randf_range(h * 0.35, h * 0.9)
+	k.tex = Kit.T_WOOD
+	var h := rng.randf_range(5, 9)
+	var col := Color(0.20, 0.17, 0.15)
+	var top := pos + Vector3(rng.randf_range(-1, 1), h, rng.randf_range(-1, 1))
+	var mid := pos.lerp(top, 0.5) + Vector3(rng.randf_range(-0.5, 0.5), 0, rng.randf_range(-0.5, 0.5))
+	k.pipe([pos, mid, top], 0.26, col, 6, 0.05)
+	for b in 7:
+		var f := rng.randf_range(0.35, 0.95)
+		var p := pos.lerp(mid, f * 2) if f < 0.5 else mid.lerp(top, f * 2 - 1)
 		var a := rng.randf() * TAU
-		var l := rng.randf_range(1.0, 2.5)
-		k.rod(pos + Vector3(0, y, 0), pos + Vector3(cos(a) * l, y + l * 0.6, sin(a) * l), 0.08, Color(0.15, 0.12, 0.1))
+		var l := rng.randf_range(1.2, 2.8) * (1.2 - f * 0.6)
+		var e := p + Vector3(cos(a) * l, l * 0.5, sin(a) * l)
+		k.pipe([p, p.lerp(e, 0.5) + Vector3(0, -0.15, 0), e], 0.09, col, 4, 0.02)
+		for tw in 2:
+			var a2 := a + rng.randf_range(-1, 1)
+			k.pipe([p.lerp(e, 0.55 + tw * 0.2), e + Vector3(cos(a2), rng.randf_range(0.2, 0.9), sin(a2)) * 0.9], 0.03, col, 3, 0.008)
 
 
 func _yard(k: Kit, _g: Kit, r: Rect2) -> void:
 	var c := r.get_center()
 	_fence(k, r)
-	for i in 5:
+	for i in 6:
 		_dead_tree(k, Vector3(c.x + rng.randf_range(-9, 9), 0, c.y + rng.randf_range(-9, 9)))
-	for i in 10:
+	k.tex = Kit.T_WOOD
+	for i in 12:
 		var p := Vector3(c.x + rng.randf_range(-8, 8), 0, c.y + rng.randf_range(-8, 8))
 		var tilt := Vector3(rng.randf_range(-0.2, 0.2), rng.randf(), rng.randf_range(-0.2, 0.2))
-		k.boxp(p + Vector3(0, 0.8, 0), Vector3(0.18, 1.6, 0.18), Kit.WOOD * 0.6, tilt)
-		k.boxp(p + Vector3(0, 1.15, 0), Vector3(0.9, 0.16, 0.18), Kit.WOOD * 0.6, tilt)
-	for i in 6:
-		var p := Vector3(c.x + rng.randf_range(-9, 9), 0.2, c.y + rng.randf_range(-9, 9))
-		k.boxp(p, Vector3(rng.randf_range(1.5, 4), 0.6, rng.randf_range(1.5, 3)), Kit.SNOW, Vector3(0, rng.randf(), 0))
+		k.boxp(p + Vector3(0, 0.8, 0), Vector3(0.16, 1.7, 0.12), Kit.WOOD * 0.6, tilt)
+		k.boxp(p + Vector3(0, 1.2, 0), Vector3(0.85, 0.14, 0.1), Kit.WOOD * 0.6, tilt)
+	k.tex = Kit.T_SNOW
+	for i in 9:
+		k.ball(Kit.xf(Vector3(c.x + rng.randf_range(-9, 9), 0.0, c.y + rng.randf_range(-9, 9)), Vector3(0, rng.randf() * 3, 0)), Vector3(rng.randf_range(1, 2.6), 0.5, rng.randf_range(0.9, 1.8)), Kit.SNOW, 9, 5)
 
 
 func _tower(k: Kit, g: Kit, r: Rect2) -> void:
 	var c := r.get_center()
 	var base := Vector3(c.x, 0, c.y)
-	for a in 4:
+	k.tex = Kit.T_IRON
+	var foot := func(a: int, y: float) -> Vector3:
 		var ang := a * PI * 0.5 + PI * 0.25
-		var foot := base + Vector3(cos(ang) * 4.0, 0, sin(ang) * 4.0)
-		k.rod(foot, base + Vector3(cos(ang) * 2.2, 18, sin(ang) * 2.2), 0.4, Kit.IRON)
-	for y in [5.0, 10.0, 15.0]:
-		k.cyl(Kit.xf(base + Vector3(0, y, 0)), 3.6 - y * 0.09, 3.6 - y * 0.09, 0.3, 8, Kit.RUST)
-	k.cyl(Kit.xf(base + Vector3(0, 21, 0)), 4.2, 4.2, 6, 10, Kit.RUST * 1.1)
-	k.cyl(Kit.xf(base + Vector3(0, 25, 0)), 4.4, 0.2, 2.2, 10, Kit.RUST_DARK)
-	g.box(Kit.xf(base + Vector3(0, 26.4, 0)), Vector3(0.3, 0.3, 0.3), Color(1, 0.1, 0.05))
+		var rr := lerpf(4.2, 2.4, y / 18.0)
+		return base + Vector3(cos(ang) * rr, y, sin(ang) * rr)
+	for a in 4:
+		k.rod(foot.call(a, 0.0), foot.call(a, 18.0), 0.36, Kit.IRON)
+		for i in 4:
+			var y0 := i * 4.5
+			k.rod(foot.call(a, y0), foot.call(a + 1, y0 + 4.5), 0.12, Kit.RUST_DARK)
+			k.rod(foot.call(a + 1, y0), foot.call(a, y0 + 4.5), 0.12, Kit.RUST_DARK)
+			k.rod(foot.call(a, y0 + 4.5), foot.call(a + 1, y0 + 4.5), 0.18, Kit.IRON)
+	k.tex = Kit.T_RUST
+	k.lathe(Kit.xf(base), [Vector2(0.6, 16.5), Vector2(3.4, 17.8), Vector2(4.1, 18.4), Vector2(4.1, 20.2), Vector2(4.25, 20.25), Vector2(4.25, 20.5), Vector2(4.1, 20.55), Vector2(4.1, 23.5), Vector2(4.5, 23.6), Vector2(2.2, 25.2), Vector2(0.2, 25.8)], 14, Kit.RUST)
+	k.pipe([base + Vector3(0, 17, 0), base], 0.35, Kit.RUST_DARK, 8)
+	g.ball(Kit.xf(base + Vector3(0, 26.1, 0)), Vector3.ONE * 0.22, Color(1, 0.1, 0.05), 6, 4)
 	_yard(k, g, r)
 
 
 func _hedgehog(k: Kit, p: Vector3) -> void:
+	k.tex = Kit.T_RUST
 	var rot := rng.randf() * TAU
 	for a in 3:
 		var dir := Basis.from_euler(Vector3(0, rot + a * TAU / 3.0, 0.8)) * Vector3.UP
-		k.rod(p - dir * 1.3 + Vector3(0, 0.9, 0), p + dir * 1.3 + Vector3(0, 0.9, 0), 0.22, Kit.RUST_DARK)
+		k.rod(p - dir * 1.3 + Vector3(0, 0.9, 0), p + dir * 1.3 + Vector3(0, 0.9, 0), 0.2, Kit.RUST_DARK)
 
 
-func _streets(k: Kit, g: Kit) -> void:
-	# barricades
+func _car(k: Kit, t: Transform3D) -> void:
+	var c: Color = [Color(0.40, 0.33, 0.28), Color(0.30, 0.36, 0.38), Color(0.42, 0.24, 0.20)][rng.randi() % 3]
+	k.tex = Kit.T_RUST if rng.randf() < 0.6 else Kit.T_PAINT
+	var side := _sub(t, Vector3.ZERO, Vector3(0, PI * 0.5, 0))
+	k.extrude(side, PackedVector2Array([Vector2(-2.1, 0.35), Vector2(2.1, 0.35), Vector2(2.15, 0.8), Vector2(1.9, 0.98), Vector2(-2.0, 0.92), Vector2(-2.15, 0.7)]), 1.7, c)
+	k.extrude(side, PackedVector2Array([Vector2(-0.75, 0.94), Vector2(1.45, 0.96), Vector2(1.05, 1.5), Vector2(-0.25, 1.48)]), 1.45, c * 0.9)
+	k.tex = Kit.T_PLAIN
+	k.extrude(side, PackedVector2Array([Vector2(-0.52, 1.0), Vector2(1.2, 1.0), Vector2(0.95, 1.4), Vector2(-0.18, 1.4)]), 1.47, Color(0.03, 0.03, 0.035))
+	k.box(_sub(t, Vector3(0, 1.22, 0.50), Vector3(0.75, 0, 0)), Vector3(1.25, 0.5, 0.03), Color(0.05, 0.055, 0.06))
+	k.tex = Kit.T_IRON
+	for x in [-0.82, 0.82]:
+		for z in [-1.3, 1.35]:
+			k.lathe(_sub(t, Vector3(x, 0.32, z), Vector3(0, 0, PI * 0.5)), [Vector2(0.33, -0.1), Vector2(0.33, 0.1)], 9, Kit.BLACK * 2)
+	k.tex = Kit.T_SNOW
+	k.ball(_sub(t, Vector3(0, 1.49, -0.4)), Vector3(0.7, 0.12, 0.65), Kit.SNOW, 8, 5)
+	k.ball(_sub(t, Vector3(0.1, 0.93, 1.5)), Vector3(0.75, 0.10, 0.5), Kit.SNOW, 8, 5)
+
+
+func _streets(root: Node3D) -> void:
+	# chunked by row so distant ones can be dropped
+	var ks := {}
+	var gs := {}
+	var at := func(z: float) -> Kit:
+		var c := int(floor(z / 60.0))
+		if not ks.has(c):
+			ks[c] = Kit.new(c + 900, Kit.T_CONCRETE, 0.4, 0.04)
+			ks[c].snow_tops = true
+			gs[c] = Kit.new(c + 800)
+		return ks[c]
 	for seg in blocked:
 		var a: Vector2 = seg[0]
 		var b: Vector2 = seg[1]
 		var mid := (a + b) * 0.5
+		var k: Kit = at.call(mid.y)
 		var across := Vector2(1, 0) if absf(a.x - b.x) < 1.0 else Vector2(0, 1)
-		for i in 9:
-			var q := mid + across * rng.randf_range(-6.5, 6.5) + across.orthogonal() * rng.randf_range(-1.8, 1.8)
-			var s := rng.randf_range(1.0, 2.8)
-			k.boxp(Vector3(q.x, s * 0.35, q.y), Vector3(s, s * 0.7, s), Kit.CONCRETE * rng.randf_range(0.5, 0.9), Vector3(rng.randf_range(-0.4, 0.4), rng.randf(), 0))
+		for i in 30:
+			var q := mid + across * rng.randf_range(-6.8, 6.8) + across.orthogonal() * rng.randf_range(-2.0, 2.0)
+			k.tex = [Kit.T_CONCRETE, Kit.T_BRICK, Kit.T_RUST][rng.randi() % 3]
+			_rock(k, Vector3(q.x, rng.randf_range(0.1, 1.1), q.y), rng.randf_range(1.0, 2.6), Kit.CONCRETE * rng.randf_range(0.5, 0.9))
 		for i in 3:
-			var q := mid + across * (i - 1) * 4.5
+			var q := mid + across * (i - 1) * 4.5 + across.orthogonal() * 2.0
 			_hedgehog(k, Vector3(q.x, 0, q.y))
-		for i in 6:
-			var q := mid + across * (i - 2.5) * 2.4 + across.orthogonal() * 2.6
-			k.boxp(Vector3(q.x, 0.3, q.y), Vector3(1.2, 0.5, 0.6), Color(0.36, 0.33, 0.24), Vector3(0, rng.randf_range(-0.2, 0.2), 0))
-		var w1 := mid - across * 7.0
-		var w2 := mid + across * 7.0
-		k.cable(Vector3(w1.x, 1.0, w1.y), Vector3(w2.x, 1.0, w2.y), 0.3, 0.04, Kit.IRON, 8)
+		k.tex = Kit.T_CLOTH
+		for row in 3:
+			for i in 9 - row:
+				var q := mid + across * (i - 4 + row * 0.5) * 1.25 + across.orthogonal() * 3.0
+				k.ball(Kit.xf(Vector3(q.x, 0.22 + row * 0.36, q.y), Vector3(0, (0.0 if across.x > 0 else PI * 0.5) + rng.randf_range(-0.15, 0.15), 0)), Vector3(0.68, 0.24, 0.36), Color(0.44, 0.40, 0.32) * rng.randf_range(0.8, 1.05), 8, 5)
+		k.tex = Kit.T_IRON
+		var w1 := mid - across * 7.0 + across.orthogonal() * 3.4
+		var turns := []
+		for i in 97:
+			var f := i / 96.0
+			var q := w1 + across * 14.0 * f
+			var o := across.orthogonal() * cos(f * TAU * 16) * 0.35
+			turns.append(Vector3(q.x + o.x, 1.5 + sin(f * TAU * 16) * 0.35, q.y + o.y))
+		k.pipe(turns, 0.018, Kit.STEEL * 0.8, 3)
 	# poles, lamps and wires along the north-south streets
 	for ix in range(IMIN - 1, IMAX + 1):
 		var x := (ix + 0.5) * CELL
 		var prev := Vector3.ZERO
 		var z := 60.0
 		while z > -580.0:
+			var k: Kit = at.call(z)
+			var g: Kit = gs[int(floor(z / 60.0))]
 			var p := Vector3(x + 6.4, 0, z)
-			var lean := Vector3(rng.randf_range(-0.08, 0.08), 0, rng.randf_range(-0.08, 0.08))
-			k.boxp(p + Vector3(0, 4.5, 0), Vector3(0.3, 9, 0.3), Color(0.25, 0.2, 0.16), lean)
-			k.boxp(p + Vector3(0, 8.3, 0), Vector3(2.2, 0.2, 0.2), Color(0.25, 0.2, 0.16), lean)
-			var top := p + Vector3(0, 8.4, 0)
+			var top := p + Vector3(rng.randf_range(-0.6, 0.6), 8.6, rng.randf_range(-0.6, 0.6))
+			k.tex = Kit.T_WOOD
+			k.pipe([p, top], 0.17, Color(0.30, 0.25, 0.21), 6, 0.11)
+			k.boxp(top - Vector3(0, 0.4, 0), Vector3(2.4, 0.16, 0.16), Color(0.30, 0.25, 0.21), Vector3(0, 0, rng.randf_range(-0.1, 0.1)))
+			k.tex = Kit.T_IRON
 			if prev != Vector3.ZERO:
-				k.cable(prev + Vector3(-0.9, 0, 0), top + Vector3(-0.9, 0, 0), 1.4, 0.05, Kit.IRON)
-				k.cable(prev + Vector3(0.9, 0, 0), top + Vector3(0.9, 0, 0), 1.1, 0.05, Kit.IRON)
-				if rng.randf() < 0.12:
-					var hang := prev.lerp(top, 0.5) + Vector3(0, -1.2, 0)
-					for c in 6:
-						k.boxp(hang + Vector3(0, -c * 0.35, 0), Vector3(0.12, 0.3, 0.06), Kit.IRON, Vector3(0, c * 0.9, 0))
+				for s in [-1.0, -0.4, 0.5, 1.0]:
+					if rng.randf() < 0.8:
+						k.cable(prev + Vector3(s, -0.25, 0), top + Vector3(s, -0.25, 0), rng.randf_range(0.8, 2.2), 0.035, Kit.BLACK * 2)
+					else:
+						k.pipe([prev + Vector3(s, -0.25, 0), prev + Vector3(s * 1.3, -4, -0.8), prev + Vector3(s * 1.6, -7.8, -2.5)], 0.02, Kit.BLACK * 2, 3)
 			prev = top
-			if rng.randf() < 0.35:
+			if rng.randf() < 0.4:
 				var lp := Vector3(x - 6.4, 0, z + 9)
-				k.boxp(lp + Vector3(0, 3.2, 0), Vector3(0.18, 6.4, 0.18), Kit.IRON)
-				k.rod(lp + Vector3(0, 6.3, 0), lp + Vector3(1.5, 6.6, 0), 0.12, Kit.IRON)
-				k.boxp(lp + Vector3(1.6, 6.5, 0), Vector3(0.6, 0.25, 0.4), Kit.IRON)
-				if rng.randf() < 0.45:
-					g.box(Kit.xf(lp + Vector3(1.6, 6.33, 0)), Vector3(0.4, 0.08, 0.3), Color(1.0, 0.8, 0.5))
+				k.tex = Kit.T_IRON
+				k.lathe(Kit.xf(lp), [Vector2(0.2, 0), Vector2(0.16, 0.8), Vector2(0.09, 0.9), Vector2(0.07, 6.2)], 7, Kit.IRON)
+				k.bent_pipe([lp + Vector3(0, 6.1, 0), lp + Vector3(0.1, 6.9, 0), lp + Vector3(1.6, 6.9, 0)], 0.05, Kit.IRON, 0.3, 5)
+				k.lathe(Kit.xf(lp + Vector3(1.6, 6.6, 0)), [Vector2(0.34, 0), Vector2(0.26, 0.12), Vector2(0.08, 0.3)], 9, Kit.IRON)
+				if rng.randf() < 0.5:
+					g.ball(Kit.xf(lp + Vector3(1.6, 6.56, 0)), Vector3(0.16, 0.12, 0.16), Color(1.0, 0.72, 0.38), 7, 4)
+					var h := Kit.halo(root, lp + Vector3(1.6, 6.4, 0), 5.0, Color(1.0, 0.62, 0.28, 0.40))
+					h.visibility_range_end = FAR
 			z -= 18.0 + rng.randf_range(-2, 2)
-	# wrecked cars
 	for car in cars:
-		var t := Kit.xf(Vector3(car.pos.x, 0, car.pos.y), Vector3(0, car.rot, 0))
-		var body := Color(0.18, 0.13, 0.1) if rng.randf() < 0.6 else Color(0.25, 0.3, 0.33)
-		k.box(Transform3D(t.basis, t * Vector3(0, 0.75, 0)), Vector3(1.8, 0.8, 4.2), body)
-		k.box(Transform3D(t.basis, t * Vector3(0, 1.4, -0.2)), Vector3(1.6, 0.6, 2.0), body * 0.8)
-		for wx in [-0.85, 0.85]:
-			for wz in [-1.3, 1.3]:
-				k.cyl(Kit.xf(t * Vector3(wx, 0.35, wz), Vector3(0, car.rot, PI * 0.5)), 0.35, 0.35, 0.25, 6, Kit.IRON)
-	# ammo caches
+		_car(at.call(car.pos.y), Kit.xf(Vector3(car.pos.x, 0, car.pos.y), Vector3(0, car.rot, rng.randf_range(-0.05, 0.05))))
 	for s in supply_spots:
-		for i in 4:
-			k.boxp(s + Vector3(rng.randf_range(-2, 2), 0.4 + i * 0.05, rng.randf_range(-2, 2)), Vector3(1.4, 0.8, 0.9), Color(0.3, 0.32, 0.2), Vector3(0, rng.randf(), 0))
-		k.boxp(s + Vector3(0, 2.5, 0), Vector3(0.12, 5, 0.12), Kit.WOOD)
-		g.box(Kit.xf(s + Vector3(0.6, 4.4, 0)), Vector3(1.0, 0.7, 0.05), Color(0.95, 0.75, 0.2))
-	# snow drifts and craters
-	for i in 220:
+		var k: Kit = at.call(s.z)
+		var g: Kit = gs[int(floor(s.z / 60.0))]
+		for i in 5:
+			var t := Kit.xf(s + Vector3(rng.randf_range(-2, 2), 0.35 + (i / 4) * 0.7, rng.randf_range(-2, 2)), Vector3(0, rng.randf() * 3, 0))
+			k.tex = Kit.T_PAINT
+			k.box(t, Vector3(1.4, 0.7, 0.8), Color(0.38, 0.40, 0.28))
+			k.tex = Kit.T_IRON
+			for x in [-0.45, 0.45]:
+				k.box(t * Kit.xf(Vector3(x, 0, 0)), Vector3(0.08, 0.74, 0.84), Kit.IRON)
+		k.tex = Kit.T_WOOD
+		k.pipe([s, s + Vector3(0, 5.2, 0)], 0.07, Kit.WOOD * 0.7, 5)
+		g.box(Kit.xf(s + Vector3(0, 5.3, 0)), Vector3(0.12, 0.4, 0.12), Color(1.0, 0.75, 0.2))
+		Kit.halo(root, s + Vector3(0, 5.3, 0), 6.0, Color(1.0, 0.65, 0.15, 0.6))
+	# drifts, rutted slush and craters
+	for i in 420:
 		var n: Vector2 = street_nodes[rng.randi() % street_nodes.size()]
-		var p := n + Vector2(rng.randf_range(-16, 16), rng.randf_range(-16, 16))
-		if rng.randf() < 0.5:
-			k.boxp(Vector3(p.x, 0.05, p.y), Vector3(rng.randf_range(1, 4), 0.35, rng.randf_range(1, 3)), Kit.SNOW, Vector3(0, rng.randf(), 0))
+		var p := n + Vector2(rng.randf_range(-17, 17), rng.randf_range(-17, 17))
+		var k: Kit = at.call(p.y)
+		k.snow_tops = false
+		if rng.randf() < 0.6:
+			k.tex = Kit.T_SNOW
+			k.ball(Kit.xf(Vector3(p.x, -0.03, p.y), Vector3(0, rng.randf() * 3, 0)), Vector3(rng.randf_range(0.8, 3), rng.randf_range(0.12, 0.4), rng.randf_range(0.7, 1.7)), Kit.SNOW * rng.randf_range(0.7, 0.95), 9, 5)
+		elif rng.randf() < 0.5:
+			var cr := rng.randf_range(1.2, 2.4)
+			k.tex = Kit.T_ROAD
+			k.lathe(Kit.xf(Vector3(p.x, 0, p.y)), [Vector2(cr * 1.35, 0.0), Vector2(cr, 0.24), Vector2(cr * 0.7, 0.05), Vector2(0.1, 0.02)], 11, Color(0.24, 0.23, 0.23), false)
 		else:
-			k.cyl(Kit.xf(Vector3(p.x, 0.02, p.y)), 1.8, 1.3, 0.06, 7, Color(0.12, 0.1, 0.09))
+			k.tex = Kit.T_CONCRETE
+			for j in 5:
+				_rock(k, Vector3(p.x + rng.randf_range(-1.5, 1.5), 0.08, p.y + rng.randf_range(-1.5, 1.5)), rng.randf_range(0.2, 0.7), Kit.CONCRETE * 0.7)
+		k.snow_tops = true
+	for c in ks:
+		_place(root, ks[c], gs[c])
 
 
 func _backdrop(k: Kit) -> void:
@@ -494,31 +695,23 @@ func _station(k: Kit, g: Kit, root: Node3D) -> void:
 
 
 func _ground(root: Node3D) -> void:
-	var k := Kit.new(77)
-	k.var_amt = 0.05
-	var step := 8.0
-	var x0 := -230.0
-	var x1 := 230.0
-	var z0 := 110.0
-	var z1 := -760.0
-	var x := x0
-	while x < x1:
-		var z := z0
-		while z > z1:
-			var inside_block := false
-			var p := Vector2(x + step * 0.5, z - step * 0.5)
-			for bl in blocks:
-				if bl.rect.has_point(p):
-					inside_block = true
-					break
-			var col := Kit.SNOW * rng.randf_range(0.92, 1.02)
-			if not inside_block and absf(p.x) < X_LIMIT and p.y < 70 and p.y > GOAL_Z - 40:
-				col = Color(0.47, 0.46, 0.46).lerp(Kit.SNOW, rng.randf_range(0.0, 0.45))
-			var a := Vector3(x, 0, z)
-			var b := Vector3(x + step, 0, z)
-			var c := Vector3(x + step, 0, z - step)
-			var d := Vector3(x, 0, z - step)
-			k.face([a, b, c, d], Vector3.UP, col)
+	var step := 6.0
+	var z := 108.0
+	while z > -756.0:
+		var k := Kit.new(int(z) + 7000, Kit.T_ROAD, 0.16, 0.0)
+		k.var_amt = 0.05
+		for zi in 12:
+			var x := -228.0
+			while x < 228.0:
+				var c := Vector2(x + step * 0.5, z - step * 0.5)
+				var street := false
+				if absf(c.x) < X_LIMIT and c.y < 70 and c.y > GOAL_Z - 40:
+					var fx := absf(fposmod(c.x + CELL * 0.5, CELL) - CELL * 0.5)
+					var fz := absf(fposmod(c.y + CELL * 0.5, CELL) - CELL * 0.5)
+					street = fx > BLOCK * 0.5 or fz > BLOCK * 0.5
+				k.tex = Kit.T_ROAD if street else Kit.T_SNOW
+				k.face([Vector3(x, 0, z), Vector3(x + step, 0, z), Vector3(x + step, 0, z - step), Vector3(x, 0, z - step)], Vector3.UP, Color(0.40, 0.41, 0.43) if street else Kit.SNOW * 0.9)
+				x += step
 			z -= step
-		x += step
-	k.instance(root)
+		var mi := k.instance(root)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

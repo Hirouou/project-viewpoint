@@ -1,83 +1,192 @@
 extends SceneTree
-## Renders still shots of the models: godot --path . -s tools/preview.gd -- outdir
+## Still shots of the models with the real render pipeline.
+## godot --path . --rendering-driver opengl3 -s tools/preview.gd -- outdir [filter]
 
 var shots := []
 var frame := 0
 var cam: Camera3D
+var view: Array
+var inner: TankInt
 var out := "res://build"
+var only := ""
+var optic: Optic
+var clip := ""
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 0:
 		out = args[0]
-	var root3d := Node3D.new()
-	get_root().add_child(root3d)
-	Look.make_environment(root3d)
-	var city := City.new(1234)
-	city.build(root3d)
-	var ext := TankExt.new()
-	root3d.add_child(ext)
-	ext.position = City.START + Vector3(0, 0, -30)
-	ext.turret.rotation.y = 0.3
-	var inner := TankInt.new()
-	root3d.add_child(inner)
+	if args.size() > 1:
+		only = args[1]
+		if only.begins_with("clip_"):
+			clip = only.substr(5)
+	DirAccess.make_dir_recursive_absolute(out)
+	view = Look.make_view(get_root())
+	optic = Optic.new()
+	get_root().add_child(optic)
+	var w := Node3D.new()
+	view[1].add_child(w)
+	Look.make_sun(w)
+	var t0 := Time.get_ticks_msec()
+	inner = TankInt.new()
+	w.add_child(inner)
 	inner.position = Vector3(0, -200, 0)
-	inner.finalize()
-	inner.ammo_label.text = "PERF 12 · EXPL 08"
-	inner.leak_fx[1].emitting = true
-	var combat := Combat.new()
-	root3d.add_child(combat)
-	for i in 3:
-		var c = combat._make_creature(i)
-		root3d.add_child(c)
-		c.position = ext.position + Vector3(-3 + i * 3.5, 0, -14 - i * 2)
-		c.rotation.y = PI + 0.4 * i
-	var tur = combat._make_turret(9)
-	root3d.add_child(tur)
-	tur.position = ext.position + Vector3(9, 0, -40)
-	tur.rotation.y = 0.6
-	var av := Avatar.new()
-	inner.add_child(av)
-	av.setup(Net.HAT_COLORS[0], "Ivan", 3)
-	av.position = TankInt.SEATS.gunner.pos
-	av.seated = true
-	av.target_pos = av.position
-	av.update_anim(0.016)
-	var av2 := Avatar.new()
-	inner.add_child(av2)
-	av2.setup(Net.HAT_COLORS[1], "Olga", 4)
-	av2.position = Vector3(-0.3, 0, 0.9)
-	av2.target_pos = av2.position
-	av2.rotation.y = 2.6
-	av2.target_yaw = 2.6
-	av2.set_held("coal")
+	Look.make_dust(inner).layers = 2
+	print("interior tris ", inner._k.tris(), " ms ", Time.get_ticks_msec() - t0)
+	inner.visor_view.world_3d = view[1].world_3d
+	inner.ammo_label.text = "PERF 12 EXPL 08"
+	inner.lever_l.rotation.x = -0.25
+	inner.lever_r.rotation.x = 0.12
+	inner.needles.drv_pressure.rotation.z = TankInt.gauge_angle(0.62)
+	inner.needles.boiler.rotation.z = TankInt.gauge_angle(0.62)
+	inner.needles.drv_speed.rotation.z = TankInt.gauge_angle(0.3)
+	inner.needles.drv_hull.rotation.z = TankInt.gauge_angle(0.8)
+	inner.lamps.drv_sig_fwd.visible = true
+	inner.lamps.gun_ready.visible = true
+	inner.furnace_door.rotation.y = PI + 1.5
 	cam = Camera3D.new()
-	cam.fov = 70
-	cam.far = 400
-	root3d.add_child(cam)
+	w.add_child(cam)
+	Look.add_ssao(cam)
+	inner.finalize()
+	_world(w)
 	var I := inner.position
+	var S := TankInt.SEATS
 	shots = [
-		["interior_driver", I + Vector3(-1.5, 1.25, -2.2), I + Vector3(-1.5, 1.0, -3.4)],
-		["interior_back", I + Vector3(-0.5, 1.6, -2.4), I + Vector3(0.6, 1.0, 2.5)],
-		["interior_commander", I + Vector3(-1.5, 1.62, 1.5), I + Vector3(0.8, 1.2, -1.2)],
-		["interior_furnace", I + Vector3(0.2, 1.5, 0.6), I + Vector3(1.4, 0.8, 2.6)],
-		["exterior_tank", ext.position + Vector3(7, 3.5, -9), ext.position + Vector3(0, 1.5, 0)],
-		["periscope", ext.position + Vector3(-0.6, 3.4, -0.5), ext.position + Vector3(0, 1.5, -40)],
-		["city", ext.position + Vector3(20, 25, 30), ext.position + Vector3(0, 0, -60)],
+		["in_driver", I + S.driver.eye, I + Vector3(-1.45, 1.18, -3.3), 68],
+		["in_gunner", I + S.gunner.eye, I + Vector3(1.32, 1.12, -2.2), 68],
+		["in_commander", I + S.commander.eye, I + Vector3(-1.25, 1.12, 0.2), 68],
+		["in_loader", I + Vector3(-0.15, 1.6, 1.55), I + Vector3(0.75, 1.42, 0.0), 68],
+		["in_furnace", I + Vector3(0.35, 1.5, 0.75), I + Vector3(1.15, 0.95, 2.5), 68],
+		["in_wide", I + Vector3(-0.55, 1.65, -1.9), I + Vector3(0.2, 1.2, 1.5), 78],
 	]
+	_more_shots()
+	if only != "" and clip == "":
+		shots = shots.filter(func(s): return s[0].contains(only))
 
-func _process(_d: float) -> bool:
+var tank: TankExt
+
+func _world(w: Node3D) -> void:
+	var t0 := Time.get_ticks_msec()
+	var fg = load("res://tools/fake_game.gd").new()
+	fg.city = City.new(7)
+	get_root().add_child(fg)
+	inner.map_draw.game = fg
+	if not (only.begins_with("in_") or clip == "tripulacao"):
+		City.new(7).build(w)
+	print("city ms ", Time.get_ticks_msec() - t0)
+	tank = TankExt.new()
+	w.add_child(tank)
+	tank.position = City.START + Vector3(-1.5, 0, -30)
+	tank.turret.rotation.y = 0.35
+	tank.gun.rotation.x = 0.06
+	Look.make_snow(tank)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var spots := [Vector3(16.5, 0, -6), Vector3(21.5, 0, -13), Vector3(14, 0, -22)]
+	for i in 3:
+		var c = Monsters.creature(i, rng)
+		w.add_child(c)
+		c.position = spots[i]
+		c.rotation.y = PI + [0.5, -0.3, 0.1][i]
+	var h = Monsters.gun_heap(4, rng)
+	w.add_child(h)
+	h.position = Vector3(60, 0, 18)
+	h.rotation.y = PI
+	for i in 3:
+		var a := Avatar.new()
+		inner.add_child(a)
+		a.setup([Color(0.6, 0.16, 0.1), Color(0.18, 0.34, 0.42), Color(0.62, 0.45, 0.14)][i], ["Ana", "Beto", "Caio"][i], i)
+		a.position = [Vector3(-0.35, 0, 0.35), Vector3(-0.4, 0, -1.2), Vector3(0.0, 0, 1.55)][i]
+		a.visible = not only in ["in_driver", "in_gunner", "in_loader", "in_furnace", "in_wide"]
+		a.rotation.y = [PI, PI + 0.4, 0.0][i]
+		a.target_pos = a.position
+		a.target_yaw = a.rotation.y
+		avas.append(a)
+	inner.visor_cam.global_transform = tank.cam_visor.global_transform
+
+var avas := []
+
+func _more_shots() -> void:
+	var T := tank.position
+	var I := inner.position
+	shots.append_array([
+		["in_face0", I + Vector3(-0.35, 1.68, 0.95), I + Vector3(-0.35, 1.60, 0.35), 40],
+		["in_face1", I + Vector3(-0.62, 1.68, -0.62), I + Vector3(-0.4, 1.60, -1.2), 40],
+		["in_face2", I + Vector3(0.0, 1.68, 0.95), I + Vector3(0.0, 1.60, 1.55), 40],
+		["ex_tank", T + Vector3(-4.6, 2.3, -7.8), T + Vector3(0, 1.9, 0), 55],
+		["ex_tank2", T + Vector3(4.2, 2.0, -7.6), T + Vector3(0, 2.0, 0), 55],
+		["ex_street", Vector3(18, 2.4, 4), Vector3(17, 4.2, -60), 60],
+		["ex_creature", Vector3(15.2, 1.2, -2.6), Vector3(16.5, 1.15, -6), 50],
+		["ex_gun", Vector3(57.5, 1.8, 26.5), Vector3(60, 3.2, 18), 60],
+		["ex_op_visor", tank.cam_visor, "visor", 62],
+		["ex_op_scope", tank.cam_scope, "scope", 24],
+		["ex_op_peri", tank.cam_peri, "peri", 42],
+		["ex_block", Vector3(-18, 2.6, -8), Vector3(-26, 7, -60), 65],
+	])
+
+func _pose(s: Array) -> void:
+	if s[1] is Node3D:
+		cam.global_transform = s[1].global_transform
+		optic.mode = s[2]
+		optic.heading = -cam.global_rotation.y
+		optic.dist = 84
+	else:
+		cam.global_position = s[1]
+		cam.look_at(s[2], Vector3.UP)
+		optic.mode = ""
+	cam.fov = s[3]
+	Look.set_mode(cam, view[0], s[0].begins_with("in_"))
+
+
+func _process(d: float) -> bool:
+	if clip != "":
+		return _clip()
 	frame += 1
-	var idx := frame / 8
+	var idx := (frame - 1) / 10
 	if idx >= shots.size():
 		return true
 	var s = shots[idx]
-	cam.global_position = s[1]
-	cam.look_at(s[2], Vector3.UP)
-	cam.cull_mask = 2 if s[0].begins_with("interior") else 1
-	if frame % 8 == 7:
-		var img := get_root().get_texture().get_image()
-		DirAccess.make_dir_recursive_absolute(out)
-		img.save_png(out + "/" + s[0] + ".png")
+	inner.animate(minf(d, 0.05), 0.5, 0.6, 1.1, 0.7, false)
+	inner.visor_cam.global_transform = tank.cam_visor.global_transform
+	_pose(s)
+	if frame % 10 == 0:
+		get_root().get_texture().get_image().save_png(out + "/" + s[0] + ".png")
 		print("shot ", s[0])
+	return false
+
+
+## Moving sequences, one PNG per frame at 20 fps: -- outdir clip_<name>
+func _clip() -> bool:
+	var dt := 0.05
+	var t := frame * dt
+	frame += 1
+	if frame > 80:
+		return true
+	var I := inner.position
+	if clip != "fogo" and clip != "tripulacao":
+		tank.position.z -= 4.2 * dt
+	tank.position.y = 0.03 * sin(t * 9.0)
+	tank.rotation.x = 0.010 * sin(t * 5.3)
+	tank.rotation.z = 0.012 * sin(t * 4.1)
+	tank.animate(4.2 if clip != "fogo" else 0.0, 0.0, 0.0 if clip != "fora" else 0.3 * sin(t), 0.04, 0.3 * sin(t * 0.8), 0.7, dt)
+	inner.animate(dt, 0.7, t * 1.5, sin(t) * 2.0, 0.7, false, 0.04)
+	inner.lever_l.rotation.x = -0.3 + 0.08 * sin(t * 2.0)
+	inner.lever_r.rotation.x = -0.3 - 0.08 * sin(t * 2.0)
+	inner.visor_cam.global_transform = tank.cam_visor.global_transform
+	var shake := Vector3(sin(t * 17.0), sin(t * 23.0), 0) * 0.004
+	match clip:
+		"motorista":
+			var look := Vector3(-1.45 + 0.5 * sin(t * 0.9), 1.18 + 0.12 * sin(t * 0.6), -3.3)
+			_pose(["in_", I + TankInt.SEATS.driver.eye + shake, I + look, 70])
+		"tripulacao":
+			for a in avas:
+				a.target_pitch = 0.1 * sin(t * 1.4)
+				a.update_anim(dt)
+			var a2 := lerpf(-0.5, 0.7, t / 4.0)
+			_pose(["in_", I + Vector3(-0.35 + 0.2 * sin(a2), 1.62, 1.15) + shake, I + Vector3(-0.35 + 0.5 * a2, 1.5, 0.0), 62])
+		"visor":
+			_pose(["ex_", tank.cam_visor, "visor", 62])
+		"fora":
+			_pose(["ex_", tank.position + Vector3(lerpf(-4.6, 4.4, t / 4.0), 2.0, -8.0), tank.position + Vector3(0, 1.9, 0), 55])
+	get_root().get_texture().get_image().save_png("%s/%s_%03d.png" % [out, clip, frame])
 	return false

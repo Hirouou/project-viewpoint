@@ -1,67 +1,157 @@
 class_name Look
 extends RefCounted
-## Shared lighting / atmosphere setup: cold overcast outside, warm inside.
+## Lighting, atmosphere and the low-res "film" pipeline.
+
+const FOG := Color(0.150, 0.162, 0.185)
 
 
-static func make_environment(parent: Node) -> WorldEnvironment:
+static func env_outside() -> Environment:
 	var env := Environment.new()
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.36, 0.38, 0.42)
-	sm.sky_horizon_color = Color(0.58, 0.58, 0.6)
-	sm.ground_bottom_color = Color(0.3, 0.3, 0.32)
-	sm.ground_horizon_color = Color(0.58, 0.58, 0.6)
-	sm.sun_angle_max = 0.0
-	sm.sky_curve = 0.25
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://shaders/sky.gdshader")
 	sky.sky_material = sm
+	sky.process_mode = Sky.PROCESS_MODE_QUALITY
+	sky.radiance_size = Sky.RADIANCE_SIZE_32
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.42, 0.45, 0.52)
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color(0.50, 0.54, 0.62)
+	env.ambient_light_energy = 0.95
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.05
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.55, 0.56, 0.6)
-	env.fog_density = 0.018
-	env.fog_sky_affect = 0.85
-	env.glow_enabled = true
-	env.glow_intensity = 0.7
-	env.glow_bloom = 0.08
-	env.glow_hdr_threshold = 0.9
-	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.1
-	env.adjustment_saturation = 0.85
+	env.fog_light_color = FOG
+	env.fog_light_energy = 1.0
+	env.fog_density = 0.016
+	env.fog_sky_affect = 0.0
+	return env
+
+
+static func env_inside() -> Environment:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color.BLACK
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.66, 0.42, 0.28)
+	env.ambient_light_energy = 0.42
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	env.tonemap_mode = Environment.TONE_MAPPER_REINHARDT
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.030, 0.016, 0.009)
+	env.fog_density = 0.05
+	env.tonemap_white = 3.0
+	return env
+
+
+static func make_sun(parent: Node) -> DirectionalLight3D:
 	var we := WorldEnvironment.new()
-	we.environment = env
+	we.environment = env_outside()
 	parent.add_child(we)
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(0.78, 0.8, 0.86)
-	sun.light_energy = 0.75
-	sun.rotation = Vector3(deg_to_rad(-50), deg_to_rad(35), 0)
+	sun.light_color = Color(0.80, 0.84, 0.92)
+	sun.light_energy = 0.85
+	sun.rotation = Vector3(deg_to_rad(-32), deg_to_rad(52), 0)
 	sun.light_cull_mask = 1
-	sun.shadow_enabled = false
+	sun.light_specular = 0.6
+	sun.shadow_enabled = true
+	sun.shadow_opacity = 0.75
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 90
 	parent.add_child(sun)
-	return we
+	return sun
+
+
+## Low-resolution 3D view + film grade. Returns [container, viewport].
+static func make_view(parent: Node, shrink := 2) -> Array:
+	var c := SubViewportContainer.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	c.stretch = true
+	c.stretch_shrink = shrink
+	c.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/post.gdshader")
+	c.material = m
+	parent.add_child(c)
+	var v := SubViewport.new()
+	v.own_world_3d = true
+	v.positional_shadow_atlas_size = 1024
+	v.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	c.add_child(v)
+	return [c, v]
+
+
+## Full-screen contact-shadow quad that rides on a camera.
+static func add_ssao(cam: Camera3D) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE
+	mi.mesh = q
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/ssao.gdshader")
+	m.render_priority = -50
+	mi.material_override = m
+	mi.custom_aabb = AABB(Vector3.ONE * -1000, Vector3.ONE * 2000)
+	mi.layers = 3
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cam.add_child(mi)
+	mi.position = Vector3(0, 0, -1)
+	return mi
+
+
+## Switch a camera and the grade between crew compartment and street.
+static func set_mode(cam: Camera3D, container: SubViewportContainer, inside: bool) -> void:
+	cam.cull_mask = 2 if inside else 1
+	cam.environment = env_inside() if inside else null
+	cam.near = 0.03 if inside else 0.1
+	cam.far = 20.0 if inside else 260.0
+	var m: ShaderMaterial = container.material
+	m.set_shader_parameter("exposure", 2.7 if inside else 1.45)
+	m.set_shader_parameter("saturation", 0.82 if inside else 0.72)
+	m.set_shader_parameter("shadow_tint", Vector3(1.0, 0.86, 0.74) if inside else Vector3(0.94, 0.98, 1.06))
+	m.set_shader_parameter("vignette", 1.0 if inside else 0.8)
+	m.set_shader_parameter("levels", 40.0)
 
 
 static func make_snow(parent: Node3D) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	parent.add_child(p)
-	p.amount = 260
+	p.amount = 500
 	p.lifetime = 5.0
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	p.emission_box_extents = Vector3(30, 1, 30)
-	p.position = Vector3(0, 14, 0)
-	p.direction = Vector3(0.2, -1, 0.1)
-	p.spread = 15
-	p.initial_velocity_min = 2.0
+	p.emission_box_extents = Vector3(22, 5, 22)
+	p.position = Vector3(0, 8, -12)
+	p.direction = Vector3(0.5, -1, 0.1)
+	p.spread = 20
+	p.initial_velocity_min = 1.5
 	p.initial_velocity_max = 3.5
-	p.gravity = Vector3(0.6, -0.4, 0.2)
+	p.gravity = Vector3(0.7, -0.4, 0.2)
+	p.scale_amount_min = 0.04
+	p.scale_amount_max = 0.10
 	p.local_coords = false
 	p.preprocess = 5.0
-	var m := BoxMesh.new()
-	m.size = Vector3(0.07, 0.07, 0.07)
-	m.material = Kit.color_mat(Color(0.92, 0.93, 0.97), true)
-	p.mesh = m
+	p.mesh = QuadMesh.new()
+	p.mesh.material = Kit.sprite_mat("halo", false, Color(0.72, 0.76, 0.84, 0.9))
+	return p
+
+
+static func make_dust(parent: Node3D) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	parent.add_child(p)
+	p.amount = 70
+	p.lifetime = 9.0
+	p.preprocess = 9.0
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(2.2, 1.1, 3.0)
+	p.position = Vector3(0, 1.3, 0)
+	p.gravity = Vector3.ZERO
+	p.spread = 180
+	p.initial_velocity_min = 0.01
+	p.initial_velocity_max = 0.06
+	p.scale_amount_min = 0.006
+	p.scale_amount_max = 0.014
+	p.mesh = QuadMesh.new()
+	p.mesh.material = Kit.sprite_mat("halo", true, Color(1.0, 0.6, 0.3, 0.45))
+	p.layers = 2
 	return p

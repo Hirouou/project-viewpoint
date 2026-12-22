@@ -1,13 +1,18 @@
 class_name Avatar
 extends Node3D
-## Chunky low-poly crew member: ushanka hat, headphones, padded coat.
+## Low-poly crew member with a sculpted face. Three looks: ribbed tanker
+## helmet with goggles, wool cap with beard, soot-black balaclava.
+
+const L := 2
 
 var legs: Array[Node3D] = []
 var arms: Array[Node3D] = []
 var head: Node3D
 var body: Node3D
 var held: Node3D
+var lids: Array[Node3D] = []
 var _walk := 0.0
+var _blink := 2.0
 var target_pos := Vector3.ZERO
 var target_yaw := 0.0
 var target_pitch := 0.0
@@ -16,67 +21,201 @@ var seated := false
 
 func setup(hat: Color, pname: String, seed_: int) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_
-	var coat = [Color(0.3, 0.27, 0.2), Color(0.24, 0.22, 0.2), Color(0.32, 0.24, 0.16)][seed_ % 3]
-	var skin = [Color(0.8, 0.6, 0.48), Color(0.62, 0.44, 0.32), Color(0.45, 0.3, 0.22)][rng.randi() % 3]
+	rng.seed = seed_ * 77 + 5
+	var look := seed_ % 3
+	var coat: Color = [Color(0.36, 0.30, 0.22), Color(0.30, 0.33, 0.27), Color(0.27, 0.25, 0.25)][look]
+	var skin: Color = [Color(0.60, 0.50, 0.43), Color(0.44, 0.33, 0.26), Color(0.64, 0.55, 0.49)][look]
 	body = Node3D.new()
 	add_child(body)
-	var bk := Kit.new(seed_)
-	bk.boxp(Vector3(0, 1.15, 0), Vector3(0.48, 0.62, 0.3), coat)
-	bk.boxp(Vector3(0, 0.88, 0), Vector3(0.5, 0.12, 0.32), Color(0.12, 0.1, 0.08))
-	bk.boxp(Vector3(0, 1.3, -0.16), Vector3(0.2, 0.2, 0.03), coat * 0.8)
-	bk.boxp(Vector3(0.12, 1.2, 0.17), Vector3(0.22, 0.32, 0.1), Color(0.25, 0.22, 0.15))
-	bk.instance(body, false, 2)
+	# padded jacket: quilted rolls
+	var k := Kit.new(seed_, Kit.T_CLOTH, 2.2, 0.006)
+	var secs := [[Vector3(0, 0.80, 0), 0.20, 0.15], [Vector3(0, 0.84, 0), 0.235, 0.175]]
+	for i in 6:
+		var y := 0.88 + i * 0.088
+		var w: float = [0.225, 0.225, 0.235, 0.255, 0.265, 0.24][i]
+		secs.append([Vector3(0, y, 0), w * 0.93, w * 0.66])
+		secs.append([Vector3(0, y + 0.044, 0), w * 1.03, w * 0.76])
+	secs.append([Vector3(0, 1.43, 0), 0.17, 0.13])
+	secs.append([Vector3(0, 1.47, 0), 0.10, 0.10])
+	k.loft(Transform3D.IDENTITY, secs, 12, coat)
+	k.tex = Kit.T_LEATHER
+	k.lathe(Kit.xf(Vector3(0, 0.9, 0)), [Vector2(0.235, -0.025), Vector2(0.245, 0), Vector2(0.235, 0.025)], 12, Color(0.28, 0.18, 0.12))
+	k.pipe([Vector3(-0.18, 1.40, -0.12), Vector3(-0.02, 1.14, -0.20), Vector3(0.18, 0.92, -0.17)], 0.018, Color(0.30, 0.19, 0.12), 5)
+	k.boxp(Vector3(0.17, 0.84, -0.13), Vector3(0.12, 0.12, 0.06), Color(0.30, 0.19, 0.12), Vector3(0, -0.5, 0))
+	k.tex = Kit.T_BRASS
+	k.boxp(Vector3(0, 0.9, -0.178), Vector3(0.05, 0.045, 0.02), Kit.BRASS)
+	# scarf in the player's colour
+	k.tex = Kit.T_CLOTH
+	k.torus(Kit.xf(Vector3(0, 1.46, 0.0), Vector3(H90 + 0.12, 0.1, 0)), 0.105, 0.048, hat, 12, 6)
+	k.torus(Kit.xf(Vector3(0, 1.425, -0.01), Vector3(H90 - 0.1, 0.0, 0.1)), 0.125, 0.045, hat * 0.85, 12, 6)
+	k.box(Kit.xf(Vector3(0.09, 1.30, -0.165), Vector3(-0.15, 0, 0.12)), Vector3(0.09, 0.24, 0.025), hat * 0.9)
+	k.instance(body, false, L)
 	head = Node3D.new()
 	body.add_child(head)
-	head.position = Vector3(0, 1.52, 0)
-	var hk := Kit.new(seed_ + 1)
-	hk.boxp(Vector3(0, 0.12, 0), Vector3(0.26, 0.28, 0.26), skin)
-	hk.boxp(Vector3(0, 0.1, -0.135), Vector3(0.05, 0.07, 0.04), skin * 0.9)
-	hk.boxp(Vector3(-0.065, 0.16, -0.132), Vector3(0.04, 0.03, 0.01), Color(0.05, 0.04, 0.03))
-	hk.boxp(Vector3(0.065, 0.16, -0.132), Vector3(0.04, 0.03, 0.01), Color(0.05, 0.04, 0.03))
-	hk.boxp(Vector3(0, 0.035, -0.132), Vector3(0.12, 0.025, 0.01), Color(0.3, 0.15, 0.12))
-	if rng.randf() < 0.5:
-		hk.boxp(Vector3(0, 0.07, -0.135), Vector3(0.14, 0.035, 0.02), Color(0.2, 0.12, 0.08))
-	# ushanka
-	hk.boxp(Vector3(0, 0.3, 0.0), Vector3(0.32, 0.14, 0.32), hat)
-	hk.boxp(Vector3(0, 0.28, -0.17), Vector3(0.3, 0.1, 0.06), hat * 0.8)
-	hk.boxp(Vector3(-0.17, 0.12, 0.02), Vector3(0.05, 0.22, 0.22), hat * 0.85)
-	hk.boxp(Vector3(0.17, 0.12, 0.02), Vector3(0.05, 0.22, 0.22), hat * 0.85)
-	# headphones
-	hk.boxp(Vector3(-0.2, 0.12, 0.02), Vector3(0.05, 0.11, 0.11), Color(0.08, 0.08, 0.08))
-	hk.boxp(Vector3(0.2, 0.12, 0.02), Vector3(0.05, 0.11, 0.11), Color(0.08, 0.08, 0.08))
-	hk.boxp(Vector3(0, 0.39, 0.02), Vector3(0.4, 0.03, 0.04), Color(0.08, 0.08, 0.08))
-	hk.instance(head, false, 2)
+	head.position = Vector3(0, 1.50, 0)
+	_face(rng, look, skin, hat)
 	for s in [-1, 1]:
 		var leg := Node3D.new()
 		body.add_child(leg)
-		leg.position = Vector3(s * 0.12, 0.85, 0)
-		var lk := Kit.new(seed_ + 3)
-		lk.boxp(Vector3(0, -0.4, 0), Vector3(0.17, 0.8, 0.2), Color(0.18, 0.18, 0.16))
-		lk.boxp(Vector3(0, -0.8, -0.04), Vector3(0.18, 0.12, 0.28), Color(0.08, 0.06, 0.05))
-		lk.instance(leg, false, 2)
+		leg.position = Vector3(s * 0.11, 0.83, 0)
+		var lk := Kit.new(seed_ + 3, Kit.T_CLOTH, 2.2, 0.006)
+		lk.loft(Transform3D.IDENTITY, [[Vector3(0, 0.03, 0), 0.10, 0.12], [Vector3(0, -0.2, 0), 0.105, 0.115], [Vector3(0, -0.42, -0.01), 0.08, 0.085], [Vector3(0, -0.5, 0), 0.085, 0.09]], 9, Color(0.26, 0.25, 0.22))
+		lk.tex = Kit.T_LEATHER
+		lk.loft(Transform3D.IDENTITY, [[Vector3(0, -0.48, 0), 0.10, 0.10], [Vector3(0, -0.52, 0), 0.085, 0.09], [Vector3(0, -0.72, 0), 0.07, 0.08], [Vector3(0, -0.77, -0.05), 0.07, 0.14], [Vector3(0, -0.83, -0.05), 0.07, 0.15]], 9, Color(0.16, 0.12, 0.10))
+		lk.instance(leg, false, L)
 		legs.append(leg)
 		var arm := Node3D.new()
 		body.add_child(arm)
-		arm.position = Vector3(s * 0.31, 1.4, 0)
-		var ak := Kit.new(seed_ + 4)
-		ak.boxp(Vector3(0, -0.28, 0), Vector3(0.13, 0.56, 0.15), coat * 0.95)
-		ak.boxp(Vector3(0, -0.6, 0), Vector3(0.1, 0.1, 0.1), skin)
-		ak.instance(arm, false, 2)
+		arm.position = Vector3(s * 0.255, 1.36, 0)
+		var ak := Kit.new(seed_ + 4, Kit.T_CLOTH, 2.2, 0.006)
+		var as_ := []
+		for i in 7:
+			var f := i / 6.0
+			var c := Vector3(s * (0.03 + 0.05 * sin(f * 2.4)), 0.04 - f * 0.50, -0.04 * f * f)
+			as_.append([c, 0.078 - f * 0.02 + 0.010 * (i % 2), 0.085 - f * 0.02 + 0.010 * (i % 2)])
+		ak.loft(Transform3D.IDENTITY, as_, 9, coat * 0.95)
+		ak.tex = Kit.T_LEATHER
+		var hp := Vector3(s * 0.065, -0.50, -0.045)
+		ak.loft(Kit.xf(hp), [[Vector3(0, 0.05, 0), 0.055, 0.06], [Vector3(0, 0.0, 0), 0.04, 0.045], [Vector3(0, -0.05, 0), 0.03, 0.05], [Vector3(0, -0.09, -0.005), 0.026, 0.05]], 8, Color(0.24, 0.16, 0.11))
+		for f in 4:
+			ak.pipe([hp + Vector3(0, -0.08, -0.04 + f * 0.024), hp + Vector3(-s * 0.012, -0.13, -0.042 + f * 0.023), hp + Vector3(-s * 0.035, -0.155, -0.04 + f * 0.022)], 0.012, Color(0.22, 0.15, 0.10), 5)
+		ak.pipe([hp + Vector3(0, -0.03, -0.045), hp + Vector3(-s * 0.02, -0.075, -0.075)], 0.014, Color(0.22, 0.15, 0.10), 5)
+		ak.instance(arm, false, L)
 		arms.append(arm)
 	var lab := Label3D.new()
 	lab.text = pname
-	lab.font_size = 28
-	lab.pixel_size = 0.004
+	lab.font = load("res://fonts/VT323.ttf")
+	lab.font_size = 32
+	lab.pixel_size = 0.0032
+	lab.outline_size = 6
 	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lab.modulate = Color(hat.r + 0.3, hat.g + 0.3, hat.b + 0.3)
-	lab.position = Vector3(0, 2.05, 0)
-	lab.layers = 2
+	lab.modulate = hat.lightened(0.45)
+	lab.position = Vector3(0, 1.98, 0)
+	lab.layers = L
 	add_child(lab)
 	held = Node3D.new()
 	body.add_child(held)
 	held.position = Vector3(0, 1.1, -0.35)
+
+
+const H90 := PI * 0.5
+
+
+func _face(rng: RandomNumberGenerator, look: int, skin: Color, hat: Color) -> void:
+	var k := Kit.new(rng.randi() % 999, Kit.T_SKIN, 2.6, 0.0)
+	# skull as stacked sections: jaw, mouth, cheekbones, brow, crown
+	var gaunt: float = [1.0, 1.06, 0.92][look]
+	k.loft(Transform3D.IDENTITY, [
+		[Vector3(0, -0.06, 0.02), 0.052, 0.055],
+		[Vector3(0, 0.0, 0.0), 0.058, 0.07],
+		[Vector3(0, 0.012, -0.032), 0.050 * gaunt, 0.074],
+		[Vector3(0, 0.05, -0.022), 0.074 * gaunt, 0.092],
+		[Vector3(0, 0.095, -0.012), 0.084 * gaunt, 0.098],
+		[Vector3(0, 0.135, -0.006), 0.092, 0.102],
+		[Vector3(0, 0.165, -0.002), 0.086, 0.092],
+		[Vector3(0, 0.195, 0.0), 0.093, 0.106],
+		[Vector3(0, 0.25, 0.008), 0.088, 0.102],
+		[Vector3(0, 0.295, 0.014), 0.05, 0.06],
+		[Vector3(0, 0.305, 0.014), 0.01, 0.01]], 14, skin)
+	# nose: bridge, bulb, nostrils
+	var nl: float = [0.030, 0.024, 0.036][look]
+	k.loft(Transform3D.IDENTITY, [[Vector3(0, 0.175, -0.090), 0.010, 0.012], [Vector3(0, 0.140, -0.103), 0.012, 0.016], [Vector3(0, 0.112, -0.112 - nl * 0.35), 0.019, 0.022], [Vector3(0, 0.100, -0.104 - nl * 0.3), 0.017, 0.020], [Vector3(0, 0.095, -0.098), 0.008, 0.010]], 8, skin * Color(0.99, 0.95, 0.93))
+	for s in [-1, 1]:
+		k.ball(Kit.xf(Vector3(s * 0.016, 0.104, -0.104)), Vector3(0.010, 0.009, 0.013), skin * Color(0.98, 0.86, 0.82), 6, 4)
+		# cheekbone, brow ridge, ear
+		k.ball(Kit.xf(Vector3(s * 0.054, 0.125, -0.074), Vector3(0, 0, s * 0.4)), Vector3(0.025, 0.018, 0.014), skin * Color(1.0, 0.98, 0.97), 10, 6)
+		k.box(Kit.xf(Vector3(s * 0.038, 0.186, -0.091), Vector3(0.25, -s * 0.28, -s * [0.18, -0.12, 0.25][look])), Vector3(0.060, 0.016, 0.022), skin * 0.92)
+		if look != 2:
+			k.ball(Kit.xf(Vector3(s * 0.096, 0.135, 0.012), Vector3(0, s * 0.3, 0)), Vector3(0.010, 0.030, 0.019), skin * 0.95, 7, 5)
+		# folds from nose to mouth
+		k.pipe([Vector3(s * 0.026, 0.104, -0.098), Vector3(s * 0.040, 0.066, -0.092)], 0.004, skin * 0.72, 4)
+	# lips
+	k.tex = Kit.T_SKIN
+	var tilt: float = [-0.004, 0.004, -0.007][look]
+	k.pipe([Vector3(-0.030, 0.058 + tilt, -0.098), Vector3(0, 0.062, -0.110), Vector3(0.030, 0.058 + tilt, -0.098)], 0.0065, skin * Color(0.80, 0.55, 0.50), 5)
+	k.pipe([Vector3(-0.026, 0.050 + tilt, -0.097), Vector3(0, 0.049, -0.109), Vector3(0.026, 0.050 + tilt, -0.097)], 0.0075, skin * Color(0.85, 0.62, 0.56), 5)
+	k.ball(Kit.xf(Vector3(0, 0.018, -0.088)), Vector3(0.024, 0.017, 0.018), skin * 0.97, 7, 5)
+	# eyes, set deep
+	var white := Color(0.80, 0.76, 0.68)
+	for s in [-1, 1]:
+		k.tex = Kit.T_PLAIN
+		k.ball(Kit.xf(Vector3(s * 0.036, 0.154, -0.080)), Vector3(0.0175, 0.0165, 0.016), white, 9, 6)
+		var off: Vector3 = Vector3([0.004, -0.003, 0.0][look], [0.0, 0.002, -0.001][look], 0)
+		k.ball(Kit.xf(Vector3(s * 0.036, 0.154, -0.0885) + off), Vector3(0.0088, 0.0088, 0.0085), [Color(0.30, 0.20, 0.10), Color(0.10, 0.07, 0.05), Color(0.25, 0.36, 0.42)][look], 8, 5)
+		k.ball(Kit.xf(Vector3(s * 0.036, 0.154, -0.0945) + off), Vector3(0.0042, 0.0042, 0.004), Color(0.01, 0.01, 0.01), 6, 4)
+		k.tex = Kit.T_SKIN
+		# bags under the eyes
+		k.pipe([Vector3(s * 0.018, 0.139, -0.092), Vector3(s * 0.036, 0.133, -0.095), Vector3(s * 0.054, 0.139, -0.085)], 0.004, skin * Color(0.80, 0.72, 0.70), 5)
+	# hair on the face
+	k.tex = Kit.T_FUR
+	var hair: Color = [Color(0.17, 0.12, 0.09), Color(0.10, 0.08, 0.07), Color(0.42, 0.30, 0.20)][look]
+	for s in [-1, 1]:
+		k.box(Kit.xf(Vector3(s * 0.038, 0.190, -0.101), Vector3(0.2, -s * 0.28, -s * [0.20, -0.14, 0.28][look])), Vector3(0.052, 0.012, 0.010), hair)
+	if look == 1:
+		k.loft(Transform3D.IDENTITY, [[Vector3(0, -0.075, -0.075), 0.022, 0.02], [Vector3(0, -0.035, -0.055), 0.050, 0.055], [Vector3(0, 0.005, -0.030), 0.071, 0.082], [Vector3(0, 0.040, -0.016), 0.083, 0.090], [Vector3(0, 0.085, 0.004), 0.091, 0.080], [Vector3(0, 0.12, 0.012), 0.092, 0.075]], 12, hair)
+	elif look == 0:
+		k.tex = Kit.T_SKIN
+		k.pipe([Vector3(0.058, 0.128, -0.082), Vector3(0.050, 0.075, -0.084)], 0.0035, Color(0.62, 0.30, 0.26), 4)
+	_headgear(k, look, hat)
+	k.instance(head, false, L)
+	for s in [-1, 1]:
+		var lid := Node3D.new()
+		head.add_child(lid)
+		lid.position = Vector3(s * 0.036, 0.154, -0.080)
+		var lk := Kit.new(3, Kit.T_SKIN, 2.6, 0.0)
+		var pts := []
+		for i in 5:
+			var a := -1.0 + i * 0.5
+			pts.append(Vector3(sin(a) * 0.019, 0.004, -cos(a) * 0.0195))
+		lk.pipe(pts, 0.0062, skin * 0.84, 5)
+		lk.instance(lid, false, L)
+		lid.rotation.x = 0.35
+		lids.append(lid)
+
+
+func _headgear(k: Kit, look: int, hat: Color) -> void:
+	if look == 0:
+		# padded leather tanker helmet: ribs running front to back
+		var c := Color(0.24, 0.16, 0.11)
+		k.tex = Kit.T_LEATHER
+		k.loft(Transform3D.IDENTITY, [[Vector3(0, 0.205, 0.012), 0.103, 0.114], [Vector3(0, 0.26, 0.014), 0.100, 0.112], [Vector3(0, 0.31, 0.016), 0.066, 0.076], [Vector3(0, 0.325, 0.016), 0.02, 0.02]], 14, c)
+		for i in 5:
+			var x := (i - 2) * 0.040
+			var pts := []
+			for j in 7:
+				var a := -0.25 + j * 0.55
+				var sc := sqrt(maxf(1.0 - pow(x / 0.115, 2), 0.05))
+				pts.append(Vector3(x, 0.215 + sin(a) * 0.118 * sc, 0.014 - cos(a) * 0.118 * sc))
+			k.pipe(pts, 0.017, c * 1.25, 6)
+		for s in [-1, 1]:
+			k.loft(Kit.xf(Vector3(s * 0.098, 0.0, 0.01)), [[Vector3(-s * 0.03, -0.01, -0.02), 0.012, 0.03], [Vector3(-s * 0.008, 0.06, 0), 0.016, 0.050], [Vector3(0, 0.13, 0), 0.020, 0.058], [Vector3(0, 0.22, 0), 0.012, 0.055]], 8, c)
+			k.lathe(Kit.xf(Vector3(s * 0.112, 0.125, 0.01), Vector3(0, 0, -s * H90)), [Vector2(0.040, 0), Vector2(0.036, 0.018), Vector2(0.015, 0.022)], 10, c * 0.7)
+		k.pipe([Vector3(-0.07, 0.0, -0.03), Vector3(0, -0.022, -0.07), Vector3(0.07, 0.0, -0.03)], 0.007, c * 0.8, 4)
+		# goggles pushed up
+		for s in [-1, 1]:
+			var gt := Kit.xf(Vector3(s * 0.040, 0.238, -0.112), Vector3(-H90 + 0.35, 0, 0))
+			k.tex = Kit.T_BRASS
+			k.lathe(gt, [Vector2(0.034, -0.01), Vector2(0.036, 0.018), Vector2(0.028, 0.022)], 10, Kit.BRASS)
+			k.tex = Kit.T_PLAIN
+			k.lathe(gt, [Vector2(0.028, 0.02), Vector2(0.01, 0.026)], 10, Color(0.32, 0.17, 0.06))
+		k.tex = Kit.T_LEATHER
+		k.lathe(Kit.xf(Vector3(0, 0.238, 0.014)), [Vector2(0.112, -0.012), Vector2(0.121, 0), Vector2(0.112, 0.012)], 14, Color(0.12, 0.09, 0.08))
+	elif look == 1:
+		k.tex = Kit.T_CLOTH
+		var c := hat * 0.8
+		k.loft(Transform3D.IDENTITY, [[Vector3(0, 0.195, 0.008), 0.104, 0.115], [Vector3(0, 0.205, 0.008), 0.112, 0.123], [Vector3(0, 0.245, 0.010), 0.112, 0.123], [Vector3(0, 0.252, 0.012), 0.103, 0.115], [Vector3(0, 0.30, 0.022), 0.090, 0.100], [Vector3(0, 0.335, 0.035), 0.055, 0.06], [Vector3(0, 0.345, 0.04), 0.01, 0.01]], 16, c)
+	else:
+		k.tex = Kit.T_CLOTH
+		var c := Color(0.16, 0.15, 0.15)
+		k.loft(Transform3D.IDENTITY, [[Vector3(0, 0.200, 0.006), 0.101, 0.113], [Vector3(0, 0.26, 0.010), 0.096, 0.110], [Vector3(0, 0.305, 0.014), 0.056, 0.066], [Vector3(0, 0.318, 0.014), 0.01, 0.01]], 14, c)
+		k.loft(Transform3D.IDENTITY, [[Vector3(0, -0.07, 0.015), 0.075, 0.075], [Vector3(0, 0.0, 0.0), 0.068, 0.090], [Vector3(0, 0.05, -0.016), 0.083, 0.108], [Vector3(0, 0.098, -0.010), 0.092, 0.116], [Vector3(0, 0.122, 0.010), 0.099, 0.100]], 14, c)
+		for s in [-1, 1]:
+			k.loft(Transform3D.IDENTITY, [[Vector3(s * 0.076, 0.10, 0.02), 0.026, 0.086], [Vector3(s * 0.076, 0.16, 0.02), 0.028, 0.082], [Vector3(s * 0.074, 0.22, 0.02), 0.028, 0.086]], 8, c)
+		k.tex = Kit.T_IRON
+		k.torus(Kit.xf(Vector3(0, 0.215, 0.02), Vector3(0, 0, 0)), 0.115, 0.009, Kit.IRON, 12, 4, PI)
+		k.tex = Kit.T_LEATHER
+		for s in [-1, 1]:
+			k.lathe(Kit.xf(Vector3(s * 0.106, 0.14, 0.02), Vector3(0, 0, -s * H90)), [Vector2(0.044, 0), Vector2(0.046, 0.02), Vector2(0.034, 0.035), Vector2(0.01, 0.038)], 10, Color(0.20, 0.13, 0.10))
 
 
 func set_held(item: String) -> void:
@@ -84,15 +223,18 @@ func set_held(item: String) -> void:
 		c.queue_free()
 	if item == "":
 		return
-	var k := Kit.new(5)
+	var k := Kit.new(5, Kit.T_IRON, 1.6, 0.006)
 	if item == "coal":
 		k.boxp(Vector3(0, 0, -0.2), Vector3(0.25, 0.03, 0.3), Kit.IRON)
-		k.boxp(Vector3(0, 0.06, -0.2), Vector3(0.18, 0.08, 0.2), Color(0.05, 0.05, 0.05))
-		k.rod(Vector3(0, 0, 0), Vector3(0, 0.1, 0.5), 0.03, Kit.WOOD)
+		k.tex = Kit.T_COAL
+		for i in 7:
+			k.ball(Kit.xf(Vector3(k.rng.randf_range(-0.07, 0.07), 0.05, -0.2 + k.rng.randf_range(-0.09, 0.09)), Vector3(i, i * 2, 0)), Vector3(0.05, 0.04, 0.05), Color(0.2, 0.19, 0.2), 5, 3)
+		k.tex = Kit.T_WOOD
+		k.pipe([Vector3(0, 0, -0.05), Vector3(0, 0.1, 0.5)], 0.016, Kit.WOOD, 6)
+		k.instance(held, false, L)
 	else:
-		k.cyl(Kit.xf(Vector3.ZERO, Vector3(PI * 0.5, 0, 0)), 0.07, 0.07, 0.6, 8, Kit.BRASS)
-		k.cyl(Kit.xf(Vector3(0, 0, -0.38), Vector3(PI * 0.5, 0, 0)), 0.065, 0.0, 0.2, 8, Kit.RED if item == "HE" else Color(0.3, 0.3, 0.3))
-	k.instance(held, false, 2)
+		var mi := TankInt.shell_kit(item == "HE").instance(held, false, L)
+		mi.rotation.y = -H90
 
 
 func update_anim(delta: float) -> void:
@@ -100,13 +242,18 @@ func update_anim(delta: float) -> void:
 	position = position.lerp(target_pos, 1.0 - exp(-12.0 * delta))
 	rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-12.0 * delta))
 	head.rotation.x = lerp_angle(head.rotation.x, clampf(target_pitch, -0.6, 0.6), 1.0 - exp(-10.0 * delta))
+	_blink -= delta
+	if _blink < -0.13:
+		_blink = randf_range(1.5, 5.0)
+	for l in lids:
+		l.rotation.x = -0.25 if _blink < 0.0 else 0.35
 	var spd := (position - prev).length() / maxf(delta, 0.001)
 	if seated:
 		legs[0].rotation.x = 1.4
 		legs[1].rotation.x = 1.4
-		body.position.y = -0.35
-		arms[0].rotation.x = 0.9
-		arms[1].rotation.x = 0.9
+		body.position.y = -0.24
+		arms[0].rotation.x = 1.0
+		arms[1].rotation.x = 1.0
 		return
 	body.position.y = 0.0
 	if spd > 0.2:

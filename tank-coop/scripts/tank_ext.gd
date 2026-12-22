@@ -2,6 +2,11 @@ class_name TankExt
 extends Node3D
 ## The steam tank as seen from outside. Forward is -Z.
 
+const H := PI * 0.5
+const LINKS := 58
+const TRACK_HALF := 2.75  # half length of the straight run
+const TRACK_R := 0.62
+
 var turret: Node3D
 var gun: Node3D  # pitches
 var barrel: Node3D  # recoils
@@ -11,183 +16,332 @@ var cam_visor: Node3D
 var cam_scope: Node3D
 var cam_peri: Node3D
 var wheels: Array[Node3D] = []
+var tracks: Array[MultiMesh] = []
+var track_pos := [0.0, 0.0]
 var smoke: CPUParticles3D
 var snow_kick: Array[CPUParticles3D] = []
 var headlight: SpotLight3D
-var flesh: Array[Node3D] = []
 
 
 func _init() -> void:
 	name = "TankExt"
-	var k := Kit.new(4)
-	k.grime_h = 1.6
-	var hull := Color(0.3, 0.27, 0.22)
-	# lower hull and sloped glacis
-	k.boxp(Vector3(0, 1.05, 0.2), Vector3(3.0, 1.1, 6.4), hull)
-	k.extrude(Kit.xf(Vector3(0, 1.05, -3.35), Vector3(0, PI * 0.5, 0)), PackedVector2Array([Vector2(-0.3, -0.55), Vector2(0.25, -0.55), Vector2(0.25, 0.55), Vector2(-0.6, 0.55)]), 3.0, hull * 0.95)
-	k.boxp(Vector3(0, 1.75, 0.6), Vector3(3.6, 0.3, 6.0), hull * 1.08)
-	# boiler bulge at the rear with rivet bands
-	k.cyl(Kit.xf(Vector3(0, 2.2, 2.6), Vector3(PI * 0.5, 0, 0)), 1.15, 1.15, 2.2, 10, Kit.RUST)
-	for z in [1.7, 2.6, 3.5]:
-		k.cyl(Kit.xf(Vector3(0, 2.2, z), Vector3(PI * 0.5, 0, 0)), 1.22, 1.22, 0.14, 10, Kit.IRON)
-	k.cyl(Kit.xf(Vector3(0.6, 3.6, 3.1)), 0.32, 0.38, 2.0, 8, Kit.IRON)
-	k.cyl(Kit.xf(Vector3(0.6, 4.65, 3.1)), 0.5, 0.36, 0.25, 8, Kit.IRON)
-	# side skirts, fenders, stowage
+	_hull()
+	_running_gear()
+	_turret()
+	_effects()
+
+
+func _rivets(k: Kit, a: Vector3, b: Vector3, n: Vector3, step := 0.22, r := 0.028) -> void:
+	k.tex = Kit.T_IRON
+	var c := maxi(int(a.distance_to(b) / step), 1)
+	for i in c + 1:
+		k.bolt(Kit.along(a.lerp(b, float(i) / c), a.lerp(b, float(i) / c) + n), r, Kit.IRON)
+
+
+func _hull() -> void:
+	var k := Kit.new(4, Kit.T_WHITE, 0.55, 0.03)
+	k.grime_h = 1.4
+	var w := Color(0.44, 0.435, 0.41)
+	var bare := Color(0.44, 0.40, 0.36)
+	# side profile, extruded across the width
+	var prof := PackedVector2Array([Vector2(-3.55, 0.75), Vector2(-3.05, 0.45), Vector2(3.3, 0.45), Vector2(3.6, 0.9), Vector2(3.5, 1.75), Vector2(-2.35, 1.75), Vector2(-3.75, 1.12)])
+	k.extrude(Transform3D(Basis(Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0)), Vector3.ZERO), prof, 2.9, w)
+	# superstructure with sloped cheeks
+	var sup := PackedVector2Array([Vector2(-1.45, 0), Vector2(1.45, 0), Vector2(1.2, 0.32), Vector2(-1.2, 0.32)])
+	k.extrude(Kit.xf(Vector3(0, 1.74, -0.2)), sup, 3.9, w * 0.95)
+	# bolted appliqué plates on the glacis
+	var gt := Kit.xf(Vector3(0, 1.46, -3.08), Vector3(-1.13, 0, 0)) * Kit.xf(Vector3.ZERO, Vector3(H, 0, 0))
+	k.tex = Kit.T_RUST
+	for p in [[0.62, 0.05, 1.15, 1.1], [-0.95, -0.38, 0.75, 0.45]]:
+		k.box(gt * Kit.xf(Vector3(p[0], 0.03, p[1])), Vector3(p[2], 0.07, p[3]), bare)
+		for x in [-1, 1]:
+			for z in [-1, 1]:
+				k.bolt(gt * Kit.xf(Vector3(p[0] + x * (p[2] / 2 - 0.08), 0.065, p[1] + z * (p[3] / 2 - 0.08))), 0.035, Kit.IRON)
+	# driver's hood
+	k.tex = Kit.T_WHITE
+	k.boxp(Vector3(-0.72, 1.86, -2.42), Vector3(1.05, 0.42, 0.75), w * 0.9)
+	k.tex = Kit.T_IRON
+	k.boxp(Vector3(-0.72, 1.90, -2.81), Vector3(0.82, 0.24, 0.05), Kit.IRON)
+	k.tex = Kit.T_PLAIN
+	k.boxp(Vector3(-0.72, 1.90, -2.84), Vector3(0.62, 0.10, 0.02), Kit.BLACK * 0.4)
+	_rivets(k, Vector3(-1.2, 2.08, -2.1), Vector3(-0.25, 2.08, -2.1), Vector3.UP, 0.19)
+	# boiler drum lying across the engine deck
+	k.tex = Kit.T_RUST
+	var bt := Kit.xf(Vector3(0, 2.12, 2.45), Vector3(H, 0, 0))
+	k.lathe(bt, [Vector2(0.35, -1.25), Vector2(0.85, -1.12), Vector2(1.05, -0.9), Vector2(1.05, 0.9), Vector2(0.85, 1.12), Vector2(0.35, 1.25)], 16, Kit.RUST)
+	k.tex = Kit.T_IRON
+	for z in [-0.85, 0.0, 0.85]:
+		k.lathe(bt, [Vector2(1.12, z - 0.07), Vector2(1.12, z + 0.07)], 16, Kit.IRON)
+		for i in 16:
+			var a := PI * i / 15.0
+			k.ball(Kit.xf(Vector3(cos(a) * 1.13, 2.12 + sin(a) * 1.13, 2.45 + z)), Vector3.ONE * 0.035, Kit.IRON, 5, 3)
+	# stack with a spark cap, stayed by rods
+	k.tex = Kit.T_RUST
+	k.lathe(Kit.xf(Vector3(0.45, 3.0, 2.9)), [Vector2(0.38, 0), Vector2(0.30, 0.2), Vector2(0.27, 1.5), Vector2(0.31, 1.52), Vector2(0.31, 1.62), Vector2(0.27, 1.64), Vector2(0.42, 1.95), Vector2(0.40, 2.05), Vector2(0.28, 1.95)], 12, Kit.RUST_DARK)
+	k.tex = Kit.T_IRON
+	for s in [[-0.7, 2.3], [1.2, 2.3], [0.45, 3.75]]:
+		k.pipe([Vector3(s[0], 2.7, s[1]), Vector3(0.45, 4.55, 2.9)], 0.018, Kit.IRON, 4)
+	k.tex = Kit.T_BRASS
+	k.lathe(Kit.xf(Vector3(-0.35, 3.15, 2.2)), [Vector2(0.3, 0), Vector2(0.3, 0.25), Vector2(0.2, 0.42), Vector2(0.05, 0.48)], 10, Kit.BRASS * 0.7)
+	k.bent_pipe([Vector3(-0.35, 3.3, 2.2), Vector3(-1.1, 3.3, 2.2), Vector3(-1.3, 2.4, 2.0), Vector3(-1.3, 1.7, 1.2)], 0.055, Kit.COPPER)
+	k.bent_pipe([Vector3(0.9, 2.7, 2.0), Vector3(1.35, 2.5, 2.0), Vector3(1.35, 1.95, 1.0), Vector3(1.35, 1.95, -0.8)], 0.05, Kit.COPPER * 0.8)
+	# fenders, skirts, stowage
 	for s in [-1, 1]:
-		k.boxp(Vector3(s * 1.75, 1.3, 0.3), Vector3(0.12, 0.8, 7.0), hull * 0.9)
+		k.tex = Kit.T_WHITE
+		k.boxp(Vector3(s * 1.86, 1.62, 0.0), Vector3(0.86, 0.05, 7.2), w * 0.85)
+		k.boxp(Vector3(s * 1.86, 1.45, -3.72), Vector3(0.86, 0.05, 0.45), w * 0.8, Vector3(-0.8, 0, 0))
 		for i in 5:
-			k.boxp(Vector3(s * 1.82, 1.3, -2.6 + i * 1.4), Vector3(0.04, 0.7, 0.08), Kit.IRON)
-		k.boxp(Vector3(s * 1.5, 1.98, -1.8), Vector3(0.6, 0.35, 1.2), Color(0.25, 0.22, 0.14))
-		k.boxp(Vector3(s * 1.5, 1.98, -0.4), Vector3(0.6, 0.35, 0.9), Kit.WOOD * 0.7)
-		# hanging chains
-		for c in 7:
-			k.boxp(Vector3(s * 1.86, 1.0 - c * 0.12, -1.0 + (c % 2) * 0.05), Vector3(0.05, 0.14, 0.1), Kit.IRON, Vector3(0, c * 1.3, 0))
-	# driver visor block
-	k.boxp(Vector3(-0.8, 1.72, -3.05), Vector3(0.9, 0.35, 0.4), hull * 0.8)
-	k.boxp(Vector3(-0.8, 1.72, -3.26), Vector3(0.7, 0.07, 0.05), Color(0.02, 0.02, 0.02))
-	# rivets on glacis
-	for x in range(-6, 7):
-		k.boxp(Vector3(x * 0.22, 1.6, -3.0), Vector3(0.06, 0.06, 0.06), Kit.IRON)
-	# tracks (static links) - road wheels are separate so they spin
+			if (i + s) % 4 == 2:
+				continue
+			k.tex = Kit.T_RUST if i % 2 else Kit.T_WHITE
+			k.boxp(Vector3(s * 2.31, 1.33, -2.65 + i * 1.3), Vector3(0.045, 0.56, 1.22), bare if i % 2 else w * 0.8, Vector3(0, 0, s * k.rng.randf_range(-0.02, 0.10)))
+			_rivets(k, Vector3(s * 2.335, 1.55, -3.15 + i * 1.3), Vector3(s * 2.335, 1.55, -2.15 + i * 1.3), Vector3(s, 0, 0), 0.33)
+		k.tex = Kit.T_WOOD
+		for i in 3:
+			k.boxp(Vector3(s * 1.86, 1.76 + (i % 2) * 0.22, -1.3 + i * 0.55 * s), Vector3(0.6, 0.24, 0.5), Kit.WOOD * (0.7 + i * 0.1), Vector3(0, k.rng.randf_range(-0.1, 0.1), 0))
+		k.tex = Kit.T_CLOTH
+		k.lathe(Kit.xf(Vector3(s * 1.88, 1.82, 1.4 * s), Vector3(H, 0, 0)), [Vector2(0.12, -0.75), Vector2(0.19, -0.7), Vector2(0.17, 0.0), Vector2(0.19, 0.7), Vector2(0.12, 0.75)], 9, Color(0.42, 0.40, 0.30))
+		k.tex = Kit.T_IRON
+		k.chain(Vector3(s * 0.9, 1.05, -3.72), Vector3(s * 0.15, 1.05, -3.74), 0.35, 0.16)
+		k.torus(Kit.xf(Vector3(s * 0.95, 0.95, -3.68)), 0.14, 0.04, Kit.IRON, 12, 5)
+	# spare links and tow cable
+	for i in 5:
+		k.boxp(Vector3(-0.75 + i * 0.21, 1.02, -3.72), Vector3(0.17, 0.34, 0.09), Kit.IRON * 0.8, Vector3(0.5, 0, 0))
+	k.tex = Kit.T_IRON
+	k.bent_pipe([Vector3(1.32, 1.72, 2.9), Vector3(1.38, 1.76, 0.5), Vector3(1.3, 1.78, -1.6), Vector3(0.6, 1.8, -2.3)], 0.035, Kit.STEEL * 0.8, 0.3, 6)
+	# snow caught on the flat parts
+	k.tex = Kit.T_SNOW
+	for p in [Vector3(1.8, 1.65, 2.9), Vector3(-1.8, 1.65, -2.7), Vector3(1.0, 1.76, 1.35), Vector3(-1.9, 1.65, 2.6), Vector3(0, 3.16, 2.75)]:
+		k.ball(Kit.xf(p, Vector3(0, k.rng.randf() * 3, 0)), Vector3(0.36, 0.09, 0.5), Kit.SNOW, 9, 5)
+	k.instance(self)
+
+
+static func track_xf(d: float) -> Transform3D:
+	# position on the stadium loop, d in metres
+	var arc := PI * TRACK_R
+	var straight := TRACK_HALF * 2.0
+	var total := 2.0 * (arc + straight)
+	d = fposmod(d, total)
+	var y0 := 0.68
+	if d < straight:  # ground run, moving backwards
+		return Kit.xf(Vector3(0, y0 - TRACK_R, -TRACK_HALF + d))
+	d -= straight
+	if d < arc:
+		var a := d / TRACK_R
+		return Kit.xf(Vector3(0, y0 - cos(a) * TRACK_R, TRACK_HALF + sin(a) * TRACK_R), Vector3(-a, 0, 0))
+	d -= arc
+	if d < straight:
+		var sag := 0.07 * absf(sin(d / straight * PI * 3.0))
+		return Kit.xf(Vector3(0, y0 + TRACK_R - sag, TRACK_HALF - d), Vector3(PI, 0, 0))
+	d -= straight
+	var b := d / TRACK_R
+	return Kit.xf(Vector3(0, y0 + cos(b) * TRACK_R, -TRACK_HALF - sin(b) * TRACK_R), Vector3(PI - b, 0, 0))
+
+
+static func track_len() -> float:
+	return 2.0 * (PI * TRACK_R + TRACK_HALF * 2.0)
+
+
+func _running_gear() -> void:
+	var lk := Kit.new(15, Kit.T_IRON, 0.9, 0.02)
+	lk.boxp(Vector3(0, 0, 0), Vector3(0.66, 0.06, 0.235), Kit.IRON * 0.9)
+	lk.boxp(Vector3(0, -0.045, 0.02), Vector3(0.62, 0.05, 0.07), Kit.STEEL * 0.8)
+	lk.boxp(Vector3(0, 0.075, 0), Vector3(0.07, 0.12, 0.12), Kit.IRON)
+	var lm := lk.mesh()
 	for s in [-1, 1]:
-		k.boxp(Vector3(s * 1.95, 0.42, 0.2), Vector3(0.7, 0.18, 7.6), Kit.IRON)
-		k.boxp(Vector3(s * 1.95, 1.48, 0.2), Vector3(0.7, 0.12, 7.0), Kit.IRON)
-		for i in 26:
-			k.boxp(Vector3(s * 1.95, 0.32, -3.5 + i * 0.29), Vector3(0.72, 0.06, 0.12), Kit.IRON * 1.4)
-	var hull_mi := k.instance(self)
-	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	for s in [-1, 1]:
-		for i in 6:
-			var w := Node3D.new()
-			add_child(w)
-			w.position = Vector3(s * 1.95, 0.85, -2.6 + i * 1.1)
-			var wk := Kit.new(10 + i)
-			wk.cyl(Kit.xf(Vector3.ZERO, Vector3(0, 0, PI * 0.5)), 0.48, 0.48, 0.5, 8, Kit.IRON * 1.6)
-			wk.boxp(Vector3(0, 0, 0), Vector3(0.52, 0.12, 0.7), Kit.RUST)
-			wk.instance(w)
-			wheels.append(w)
-	# turret
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = lm
+		mm.instance_count = LINKS
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = Kit.mat()
+		add_child(mi)
+		mi.position.x = s * 1.92
+		tracks.append(mm)
+		# drive sprocket, idler, road wheels, bogies
+		for i in 7:
+			var n := Node3D.new()
+			add_child(n)
+			var wk := Kit.new(20 + i, Kit.T_WHITE, 0.9, 0.02)
+			var big := i == 0 or i == 6
+			var r := 0.50 if big else 0.40
+			n.position = Vector3(s * 1.92, 0.68 if big else 0.49, [-2.75, -1.9, -1.0, -0.05, 0.9, 1.85, 2.75][i])
+			if big:
+				wk.tex = Kit.T_IRON
+				wk.gear(Kit.xf(Vector3(s * 0.2, 0, 0), Vector3(0, H, 0)), 0.56, 0.08, 15, Kit.IRON, 5)
+				wk.gear(Kit.xf(Vector3(-s * 0.2, 0, 0), Vector3(0, H, 0)), 0.56, 0.08, 15, Kit.IRON, 5)
+			else:
+				var rot := Kit.xf(Vector3.ZERO, Vector3(0, 0, -s * H))
+				wk.lathe(rot, [Vector2(r, -0.24), Vector2(r, 0.24), Vector2(r * 0.86, 0.24), Vector2(r * 0.8, 0.12), Vector2(r * 0.34, 0.16), Vector2(r * 0.32, 0.27), Vector2(r * 0.15, 0.29)], 14, Color(0.50, 0.47, 0.42))
+				wk.tex = Kit.T_IRON
+				for b in 6:
+					var a := TAU * b / 6
+					wk.bolt(rot * Kit.xf(Vector3(cos(a) * r * 0.56, 0.14, sin(a) * r * 0.56)), 0.03, Kit.IRON)
+			wk.instance(n)
+			n.set_meta("r", r)
+			n.set_meta("side", s)
+			wheels.append(n)
+	_place_links()
+
+
+func _place_links() -> void:
+	var step := track_len() / LINKS
+	for t in 2:
+		for i in LINKS:
+			tracks[t].set_instance_transform(i, track_xf(i * step + track_pos[t]))
+
+
+func _turret() -> void:
 	turret = Node3D.new()
 	add_child(turret)
-	turret.position = Vector3(0, 1.9, -0.4)
-	var tk := Kit.new(6)
-	tk.grime_h = 0.0
-	tk.cyl(Kit.xf(Vector3(0, 0.5, 0)), 1.55, 1.3, 1.0, 8, hull * 1.05)
-	tk.boxp(Vector3(0, 0.55, -1.3), Vector3(1.2, 0.8, 0.8), hull)
-	tk.boxp(Vector3(0, 0.55, 1.5), Vector3(1.8, 0.7, 0.6), hull * 0.9)
-	tk.cyl(Kit.xf(Vector3(0.7, 1.1, 0.5)), 0.42, 0.42, 0.25, 8, Kit.IRON)
-	for a in 8:
-		var ang := a * TAU / 8.0
-		tk.boxp(Vector3(cos(ang) * 1.42, 0.75, sin(ang) * 1.42), Vector3(0.08, 0.08, 0.08), Kit.IRON)
-	tk.boxp(Vector3(-0.9, 0.95, 1.3), Vector3(0.05, 0.9, 0.05), Kit.IRON)
-	tk.instance(turret)
+	turret.position = Vector3(0, 2.02, -0.35)
+	var w := Color(0.45, 0.445, 0.42)
+	var k := Kit.new(6, Kit.T_WHITE, 0.55, 0.03)
+	# cast bowl, longer than wide
+	var secs := []
+	for p in [[0.0, 1.22, 1.35], [0.14, 1.34, 1.52], [0.5, 1.26, 1.42], [0.82, 1.0, 1.12], [0.96, 0.62, 0.7], [0.98, 0.1, 0.1]]:
+		secs.append([Vector3(0, p[0], 0.08), p[1], p[2]])
+	k.loft(Transform3D.IDENTITY, secs, 14, w)
+	# bustle, bin and cheek plates
+	k.extrude(Kit.xf(Vector3(0, 0.45, 1.65), Vector3(0, H, 0)), PackedVector2Array([Vector2(-0.55, -0.3), Vector2(0.4, -0.3), Vector2(0.5, 0.32), Vector2(-0.4, 0.3)]), 1.6, w * 0.85)
+	k.tex = Kit.T_RUST
+	for s in [-1, 1]:
+		k.box(Kit.xf(Vector3(s * 1.18, 0.42, -0.72), Vector3(0, -s * 0.72, s * 0.16)), Vector3(0.07, 0.62, 0.95), Color(0.46, 0.42, 0.38))
+		for y in [0.18, 0.66]:
+			for z in [-0.36, 0.36]:
+				k.bolt(Kit.xf(Vector3(s * 1.18, 0.42, -0.72), Vector3(0, -s * 0.72, s * 0.16)) * Kit.xf(Vector3(s * 0.035, y - 0.42, z), Vector3(0, 0, -s * H)), 0.035, Kit.IRON)
+	# mantlet
+	k.tex = Kit.T_IRON
+	k.lathe(Kit.xf(Vector3(0, 0.45, -1.3), Vector3(0, 0, H)), [Vector2(0.1, -0.62), Vector2(0.44, -0.58), Vector2(0.48, 0), Vector2(0.44, 0.58), Vector2(0.1, 0.62)], 12, Kit.IRON)
+	# hatch with hinge, vents, grab rails
+	k.tex = Kit.T_WHITE
+	k.lathe(Kit.xf(Vector3(0.45, 0.92, 0.35)), [Vector2(0.42, 0), Vector2(0.42, 0.14), Vector2(0.36, 0.16), Vector2(0.34, 0.2), Vector2(0.05, 0.24)], 14, w * 0.9)
+	k.tex = Kit.T_IRON
+	k.torus(Kit.xf(Vector3(0.45, 1.17, 0.35), Vector3(H, 0, 0)), 0.09, 0.02, Kit.IRON, 10, 4)
+	for s in [-1, 1]:
+		k.bent_pipe([Vector3(s * 1.2, 0.55, 0.3), Vector3(s * 1.36, 0.62, 0.3), Vector3(s * 1.30, 0.62, 1.0), Vector3(s * 1.08, 0.55, 1.0)], 0.02, Kit.IRON, 0.08, 5)
+	k.pipe([Vector3(-0.75, 0.7, 1.5), Vector3(-0.85, 2.9, 1.75)], 0.018, Kit.IRON, 4, 0.006)
+	k.tex = Kit.T_CLOTH
+	k.lathe(Kit.xf(Vector3(0, 0.9, 1.68), Vector3(0, 0, H)), [Vector2(0.1, -0.7), Vector2(0.17, -0.65), Vector2(0.15, 0), Vector2(0.17, 0.65), Vector2(0.1, 0.7)], 9, Color(0.45, 0.42, 0.32))
+	k.tex = Kit.T_SNOW
+	k.ball(Kit.xf(Vector3(-0.25, 0.97, 0.75)), Vector3(0.5, 0.07, 0.4), Kit.SNOW, 9, 5)
+	k.instance(turret)
 	gun = Node3D.new()
 	turret.add_child(gun)
-	gun.position = Vector3(0, 0.55, -1.6)
+	gun.position = Vector3(0, 0.45, -1.35)
 	barrel = Node3D.new()
 	gun.add_child(barrel)
-	var gk := Kit.new(8)
-	gk.cyl(Kit.xf(Vector3(0, 0, -2.4), Vector3(PI * 0.5, 0, 0)), 0.14, 0.16, 4.6, 8, Kit.IRON * 1.5)
-	gk.cyl(Kit.xf(Vector3(0, 0, -0.3), Vector3(PI * 0.5, 0, 0)), 0.32, 0.32, 0.7, 8, hull)
-	gk.boxp(Vector3(0, 0, -4.75), Vector3(0.42, 0.3, 0.5), Kit.IRON * 1.2)
-	for z in [-1.4, -2.6, -3.6]:
-		gk.cyl(Kit.xf(Vector3(0, 0, z), Vector3(PI * 0.5, 0, 0)), 0.2, 0.2, 0.15, 8, Kit.RUST)
-	gk.instance(barrel)
+	var g := Kit.new(8, Kit.T_WHITE, 0.6, 0.02)
+	var fw := Vector3(-H, 0, 0)
+	g.lathe(Kit.xf(Vector3.ZERO, fw), [Vector2(0.34, 0.2), Vector2(0.31, 0.65), Vector2(0.22, 0.75), Vector2(0.21, 1.75), Vector2(0.24, 1.76), Vector2(0.24, 1.9), Vector2(0.165, 1.92), Vector2(0.14, 4.1)], 12, w * 0.9)
+	g.tex = Kit.T_IRON
+	g.lathe(Kit.xf(Vector3.ZERO, fw), [Vector2(0.17, 4.05), Vector2(0.25, 4.1), Vector2(0.25, 4.22), Vector2(0.17, 4.25), Vector2(0.17, 4.36), Vector2(0.24, 4.39), Vector2(0.24, 4.55), Vector2(0.13, 4.57), Vector2(0.11, 4.3)], 12, Kit.IRON)
+	# recoil tubes under the barrel, canvas lashings
+	for s in [-1, 1]:
+		g.pipe([Vector3(s * 0.13, -0.24, -0.3), Vector3(s * 0.13, -0.24, -1.8)], 0.055, Kit.STEEL * 0.8, 7)
+	g.tex = Kit.T_CLOTH
+	for z in [-2.35, -2.52, -2.69, -3.2]:
+		g.torus(Kit.xf(Vector3(0, 0, z), Vector3(0.12, 0, 0)), 0.165, 0.045, Color(0.42, 0.38, 0.28), 10, 5)
+	g.instance(barrel)
 	muzzle = Node3D.new()
 	barrel.add_child(muzzle)
-	muzzle.position = Vector3(0, 0, -5.1)
+	muzzle.position = Vector3(0, 0, -4.7)
 	cam_scope = Node3D.new()
 	gun.add_child(cam_scope)
-	cam_scope.position = Vector3(0.45, 0.25, -0.2)
+	cam_scope.position = Vector3(0.42, 0.32, -0.75)
 	periscope = Node3D.new()
 	turret.add_child(periscope)
-	periscope.position = Vector3(-0.6, 1.0, 0.4)
-	var pk := Kit.new(9)
-	pk.boxp(Vector3(0, 0.25, 0), Vector3(0.35, 0.5, 0.35), Kit.IRON)
-	pk.boxp(Vector3(0, 0.45, -0.18), Vector3(0.3, 0.14, 0.05), Color(0.6, 0.75, 0.8))
+	periscope.position = Vector3(-0.45, 0.9, 0.3)
+	var pk := Kit.new(9, Kit.T_IRON, 0.9, 0.02)
+	pk.lathe(Transform3D.IDENTITY, [Vector2(0.24, 0), Vector2(0.24, 0.1), Vector2(0.13, 0.14), Vector2(0.13, 0.42)], 10, Kit.IRON)
+	pk.boxp(Vector3(0, 0.52, 0), Vector3(0.32, 0.24, 0.3), Kit.IRON)
+	pk.boxp(Vector3(0, 0.66, -0.05), Vector3(0.36, 0.04, 0.44), Kit.IRON)
+	pk.tex = Kit.T_PLAIN
+	pk.boxp(Vector3(0, 0.52, -0.155), Vector3(0.24, 0.13, 0.01), Color(0.16, 0.22, 0.24))
 	pk.instance(periscope)
 	cam_peri = Node3D.new()
 	periscope.add_child(cam_peri)
-	cam_peri.position = Vector3(0, 0.45, -0.25)
+	cam_peri.position = Vector3(0, 0.55, -0.3)
 	cam_visor = Node3D.new()
 	add_child(cam_visor)
-	cam_visor.position = Vector3(-0.8, 1.72, -3.35)
-	# headlamp + glow
-	var lk := Kit.new(3)
-	lk.boxp(Vector3(1.1, 1.75, -3.2), Vector3(0.35, 0.3, 0.2), Color(1.0, 0.85, 0.55))
-	lk.instance(self, true)
+	cam_visor.position = Vector3(-0.72, 1.92, -2.9)
+
+
+func _effects() -> void:
+	# headlamp in a guard
+	var lp := Vector3(1.15, 1.95, -2.75)
+	var k := Kit.new(3, Kit.T_IRON, 0.9, 0.015)
+	k.lathe(Kit.xf(lp, Vector3(-H, 0, 0)), [Vector2(0.06, -0.2), Vector2(0.17, -0.1), Vector2(0.2, 0.1), Vector2(0.17, 0.1)], 12, Kit.IRON)
+	k.pipe([lp + Vector3(0, -0.4, 0.05), lp + Vector3(0, -0.1, 0.05)], 0.03, Kit.IRON, 5)
+	k.instance(self)
+	var g := Kit.new(3)
+	g.lathe(Kit.xf(lp, Vector3(-H, 0, 0)), [Vector2(0.16, 0.08), Vector2(0.1, 0.13), Vector2(0.02, 0.14)], 12, Color(1.0, 0.86, 0.56))
+	g.instance(self, true)
+	Kit.halo(self, lp + Vector3(0, 0, -0.25), 1.6, Color(1.0, 0.75, 0.42, 0.35))
 	headlight = SpotLight3D.new()
 	add_child(headlight)
-	headlight.position = Vector3(1.1, 1.8, -3.4)
-	headlight.light_color = Color(1.0, 0.82, 0.55)
-	headlight.light_energy = 3.0
-	headlight.spot_range = 40
-	headlight.spot_angle = 24
-	headlight.layers = 1
+	headlight.position = lp + Vector3(0, 0, -0.3)
+	headlight.light_color = Color(1.0, 0.80, 0.52)
+	headlight.light_energy = 9.0
+	headlight.spot_range = 42
+	headlight.spot_angle = 26
+	headlight.spot_attenuation = 1.1
 	headlight.light_cull_mask = 1
-	headlight.rotation.x = -0.12
-	# chimney smoke
-	smoke = CPUParticles3D.new()
-	add_child(smoke)
-	smoke.position = Vector3(0.6, 4.8, 3.1)
-	smoke.amount = 40
-	smoke.lifetime = 4.0
-	smoke.local_coords = false
-	smoke.direction = Vector3(0, 1, 0.3)
-	smoke.spread = 12
-	smoke.initial_velocity_min = 2.0
-	smoke.initial_velocity_max = 3.5
-	smoke.gravity = Vector3(0.3, 0.4, 0.6)
-	smoke.scale_amount_min = 0.8
-	smoke.scale_amount_max = 1.6
-	var sc := Curve.new()
-	sc.add_point(Vector2(0, 0.4))
-	sc.add_point(Vector2(1, 2.6))
-	smoke.scale_amount_curve = sc
-	var grad := Gradient.new()
-	grad.set_color(0, Color(0.1, 0.09, 0.09, 0.9))
-	grad.set_color(1, Color(0.35, 0.35, 0.37, 0.0))
-	smoke.color_ramp = grad
-	var sm := BoxMesh.new()
-	sm.size = Vector3(0.9, 0.9, 0.9)
-	var smat := StandardMaterial3D.new()
-	smat.vertex_color_use_as_albedo = true
-	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sm.material = smat
-	smoke.mesh = sm
+	headlight.rotation.x = -0.10
+	smoke = _puffs(Vector3(0.45, 5.05, 2.9), 44, 4.5, Color(0.035, 0.034, 0.038, 0.85), Color(0.10, 0.105, 0.12, 0.0), 1.3, 2.6)
+	smoke.direction = Vector3(0, 1, 0.2)
+	smoke.spread = 9
+	smoke.initial_velocity_min = 1.6
+	smoke.initial_velocity_max = 3.2
+	smoke.gravity = Vector3(0.9, 0.2, 0.7)
 	for s in [-1, 1]:
-		var p := CPUParticles3D.new()
-		add_child(p)
-		p.position = Vector3(s * 1.95, 0.4, 3.6)
-		p.amount = 20
-		p.lifetime = 0.8
-		p.local_coords = false
-		p.direction = Vector3(0, 1, 1)
-		p.spread = 30
-		p.initial_velocity_min = 1.5
-		p.initial_velocity_max = 3.0
-		p.gravity = Vector3(0, -9, 0)
-		var pm := BoxMesh.new()
-		pm.size = Vector3(0.18, 0.18, 0.18)
-		var pmat := StandardMaterial3D.new()
-		pmat.albedo_color = Kit.SNOW
-		pm.material = pmat
-		p.mesh = pm
+		var p := _puffs(Vector3(s * 1.92, 0.3, 3.4), 18, 1.0, Color(0.55, 0.58, 0.64, 0.6), Color(0.4, 0.43, 0.48, 0.0), 0.5, 1.1)
+		p.direction = Vector3(0, 0.8, 1)
+		p.spread = 28
+		p.initial_velocity_min = 1.0
+		p.initial_velocity_max = 2.6
+		p.gravity = Vector3(0, -2.5, 0)
 		p.emitting = false
 		snow_kick.append(p)
+
+
+func _puffs(pos: Vector3, n: int, life: float, c0: Color, c1: Color, s0: float, s1: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	add_child(p)
+	p.position = pos
+	p.amount = n
+	p.lifetime = life
+	p.local_coords = false
+	p.preprocess = life
+	p.scale_amount_min = s0
+	p.scale_amount_max = s1
+	p.angle_max = 360
+	p.angular_velocity_max = 25
+	var sc := Curve.new()
+	sc.add_point(Vector2(0, 0.3))
+	sc.add_point(Vector2(1, 1.0))
+	p.scale_amount_curve = sc
+	var g := Gradient.new()
+	g.set_color(0, c0)
+	g.set_color(1, c1)
+	p.color_ramp = g
+	p.mesh = QuadMesh.new()
+	p.mesh.material = Kit.sprite_mat("puff", false, Color.WHITE)
+	return p
 
 
 func animate(speed: float, yaw_rate: float, turret_yaw: float, gun_pitch: float, peri_yaw: float, throttle: float, delta: float) -> void:
 	turret.rotation.y = turret_yaw
 	gun.rotation.x = gun_pitch
 	periscope.rotation.y = peri_yaw
-	for i in wheels.size():
-		var side := -1.0 if i < 6 else 1.0
-		var v := speed + side * yaw_rate * 1.9
-		wheels[i].rotation.x -= v / 0.48 * delta
-	smoke.amount_ratio = clampf(0.35 + absf(throttle) * 0.65, 0.0, 1.0)
-	smoke.initial_velocity_max = 3.0 + absf(throttle) * 3.0
+	for w in wheels:
+		var v: float = speed + w.get_meta("side") * yaw_rate * 1.9
+		w.rotation.x -= v / w.get_meta("r") * delta
+	track_pos[0] += (speed - yaw_rate * 1.9) * delta
+	track_pos[1] += (speed + yaw_rate * 1.9) * delta
+	_place_links()
+	smoke.speed_scale = 0.8 + absf(throttle) * 0.6
 	for p in snow_kick:
 		p.emitting = absf(speed) > 1.0
 	barrel.position.z = lerpf(barrel.position.z, 0.0, 1.0 - exp(-4.0 * delta))
