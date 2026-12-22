@@ -20,7 +20,7 @@ class Crew extends Node:
 	func heard(n: String, p: Vector3) -> void:
 		marks.append([now, n, p.distance_to(tank_pos), 0])
 	func crew_count() -> int: return 3
-	func hull_damage(a: float, loud: bool) -> void:
+	func hull_damage(a: float, loud: bool, _p := Vector3.INF) -> void:
 		hull -= a
 		damage[loud] = damage.get(loud, 0.0) + a
 	func tank_hit(_p: Vector3) -> void:

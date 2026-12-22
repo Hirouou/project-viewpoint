@@ -41,7 +41,9 @@ static func _burst(parent: Node3D, pos: Vector3, n: int, life: float, dir: Vecto
 static func _die(n: Node, t: float) -> void:
 	var tw := n.create_tween()
 	tw.tween_interval(t)
-	tw.tween_callback(n.queue_free)
+	tw.tween_callback(func():
+		if not n.has_meta("keep"):
+			n.queue_free())
 
 
 static func flash(parent: Node3D, pos: Vector3, col: Color, energy: float, rng_: float, t: float) -> void:
@@ -98,3 +100,26 @@ static func tracer(parent: Node3D, a: Vector3, b: Vector3) -> void:
 	var tw := mi.create_tween()
 	tw.tween_property(mi, "position", b, a.distance_to(b) / 170.0)
 	tw.tween_callback(mi.queue_free)
+
+
+static func embers(parent: Node3D, pos: Vector3, n: int) -> void:
+	_burst(parent, pos, n, 0.8, Vector3.UP, 30, 1.5, 4, 0.7, 1.7, Vector3(0, 2, 0), [Color(1, 0.7, 0.3, 0.9), Color(1, 0.3, 0.06, 0.7), Color(0.4, 0.04, 0, 0)], "puff", true)
+
+
+## Tumbling plates of scrap.
+static func debris(parent: Node3D, pos: Vector3, dir: Vector3, n: int, size: float) -> void:
+	for i in n:
+		var k := Kit.new(randi() % 1000, Kit.T_RUST, 0.8, 0.01)
+		k.boxp(Vector3.ZERO, Vector3(size * randf_range(0.5, 1.2), size * 0.12, size * randf_range(0.4, 1.0)), Kit.RUST)
+		var m: Node3D = k.instance(parent)
+		m.position = pos + Vector3(randf_range(-1, 1), randf_range(-0.5, 0.5), randf_range(-1, 1)) * size
+		var v := (dir * 0.6 + Vector3(randf_range(-1, 1), randf_range(0.6, 1.6), randf_range(-1, 1))) * randf_range(2.5, 6.0)
+		var fall := (v.y + sqrt(v.y * v.y + 19.6 * maxf(m.position.y - 0.05, 0.1))) / 9.8
+		var a := m.position
+		var spin := Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))
+		var tw := m.create_tween()
+		tw.tween_method(func(t: float):
+			m.position = a + v * t + Vector3(0, -4.9 * t * t, 0)
+			m.rotation = spin * t, 0.0, fall, fall)
+		tw.tween_interval(4.0)
+		tw.tween_callback(m.queue_free)

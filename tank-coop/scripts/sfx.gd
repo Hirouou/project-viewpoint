@@ -5,10 +5,15 @@ const LOOPS := ["engine", "tracks", "wind", "furnace", "hiss", "alarm", "drone"]
 
 var streams := {}
 var loops := {}
-var listener_root: Node3D
+var low: AudioEffectLowPassFilter
 
 
 func _ready() -> void:
+	AudioServer.add_bus()
+	AudioServer.set_bus_name(1, "Fora")
+	low = AudioEffectLowPassFilter.new()
+	AudioServer.add_bus_effect(1, low)
+	muffle(20000.0)
 	var dir := DirAccess.open("res://audio")
 	var names := []
 	if dir:
@@ -76,7 +81,13 @@ func play3d(n: String, pos: Vector3, parent: Node, vol := 1.0, pitch := 1.0, max
 	p.pitch_scale = pitch * randf_range(0.94, 1.06)
 	p.max_distance = max_dist
 	p.unit_size = 6.0
+	p.bus = "Fora"
 	parent.add_child(p)
 	p.global_position = pos
 	p.play()
 	p.finished.connect(p.queue_free)
+
+
+## Cut the highs of everything outside the hull.
+func muffle(hz: float) -> void:
+	low.cutoff_hz = hz

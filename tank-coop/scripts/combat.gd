@@ -14,7 +14,7 @@ enum { RUN, CLING, DEAD, THROWN, LURK, FLEE, LEAP }
 enum { W_PATROL, W_HUNT, W_DEAD, W_STAGGER, W_CHARGE, W_FIRE }
 
 const SLOTS := [Vector3(-1.95, 1.65, -1.5), Vector3(1.95, 1.65, -1.5), Vector3(-1.95, 1.65, 1.1), Vector3(1.95, 1.65, 1.1), Vector3(-0.5, 2.9, 2.4), Vector3(0.5, 1.75, -2.6)]
-const STRIDE := 10
+const STRIDE := 11
 const MG_RATE := 11.0
 const MG_BELT := 200
 
@@ -30,6 +30,7 @@ var mg_heat := 0.0
 var mg_jam := false
 var stats := {"spawned": 0, "killed": 0, "clings": 0, "leaps": 0, "ambush": 0, "assault": 0, "retreat": 0, "howls": 0, "beams": 0, "beam_hits": 0, "interrupts": 0, "sapped": 0}
 var spawn_enabled := true
+var ambient_guns := true
 var _mg_t := 0.0
 var _clock := 0.0
 var _next_id := 1
@@ -58,7 +59,7 @@ func setup(g: Node, c: City) -> void:
 		for j in range(i + 1, city.street_nodes.size()):
 			if city.street_nodes[i].distance_to(city.street_nodes[j]) < City.CELL + 1.0:
 				_astar.connect_points(i, j)
-	if multiplayer.is_server():
+	if multiplayer.is_server() and ambient_guns:
 		for p in city.turret_spots:
 			_add(TURRET, p, 0.0)
 
@@ -66,10 +67,10 @@ func setup(g: Node, c: City) -> void:
 func _add(type: int, pos: Vector3, yaw: float, kind := 0) -> int:
 	var id := _next_id
 	_next_id += 1
-	var hp: float = [3.0, 2.0, 10.0][type]
+	var hp: float = [4.0, 2.0, 18.0][type]
 	if type == CREATURE and kind == SAPPER:
 		hp = 2.0
-	enemies[id] = {"id": id, "type": type, "kind": kind, "pos": pos, "yaw": yaw, "hp": hp, "state": LURK if type == CREATURE else 0, "t": rng.randf_range(0, 5), "slot": -1, "vel": Vector3.ZERO, "ax": yaw, "ay": 0.0, "goal": pos, "path": [], "path_t": 0.0, "pack": 0, "cool": 5.0, "aware": 0.0, "seen": pos, "lost": 0.0, "from": pos, "role": 0}
+	enemies[id] = {"id": id, "type": type, "kind": kind, "pos": pos, "yaw": yaw, "hp": hp, "max": hp, "stun": 0.0, "state": LURK if type == CREATURE else 0, "t": rng.randf_range(0, 5), "slot": -1, "vel": Vector3.ZERO, "ax": yaw, "ay": 0.0, "goal": pos, "path": [], "path_t": 0.0, "pack": 0, "cool": 5.0, "aware": 0.0, "seen": pos, "lost": 0.0, "from": pos, "role": 0}
 	stats.spawned += 1
 	return id
 
@@ -349,6 +350,10 @@ func _creature(id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 				stats.clings += 1
 				game.event("cling", [e.slot])
 			return
+	if e.stun > 0.0:
+		e.stun -= dt
+		e.pos += e.vel * dt * 0.25
+		return
 	var pack: Dictionary = packs.get(e.pack, {})
 	var phase: String = pack.get("phase", "assault")
 	var to = tpos - e.pos
@@ -361,7 +366,7 @@ func _creature(id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 	# keep out of the machine gun's cone of fire
 	var scared = _suppress_t > 0.0 and e.pos.distance_to(_suppress_pos) < 7.0 and e.kind != SAPPER
 	if phase == "assault":
-		speed = 7.4
+		speed = 8.6 * (0.62 if e.hp < 2.5 and e.kind != SAPPER else 1.0)
 		if e.kind == HOWLER:
 			goal = e.goal
 			if e.cool < 0.0:
@@ -463,7 +468,7 @@ func _cling(_id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 	var basis := Basis(Vector3.UP, game.tank_yaw)
 	e.pos = game.tank_pos + basis * SLOTS[e.slot]
 	e.yaw = game.tank_yaw + (PI * 0.5 if SLOTS[e.slot].x > 0 else -PI * 0.5)
-	game.hull_damage(1.3 * dt, false)
+	game.hull_damage(1.8 * dt, false, e.pos)
 	if fmod(e.t, 1.1) < dt:
 		game.event("bang", [e.slot])
 	if throw_off:
@@ -474,7 +479,7 @@ func _cling(_id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 
 
 func _howl(e: Dictionary) -> void:
-	e.cool = 22.0
+	e.cool = 45.0
 	stats.howls += 1
 	noise = 1.0
 	game.event("howl", [e.pos])
@@ -500,7 +505,7 @@ func _detonate(id: int, e: Dictionary) -> void:
 	var p: Vector3 = e.pos + Vector3(0, 1.2, 0)
 	var d: float = e.pos.distance_to(game.tank_pos)
 	if d < 6.0:
-		game.hull_damage(lerpf(16.0, 5.0, d / 6.0), true)
+		game.hull_damage(lerpf(16.0, 5.0, d / 6.0), true, p)
 	_blast(p, 3.6)
 	game.event("boom", [p, 1])
 
@@ -714,7 +719,7 @@ func _walker(id: int, e: Dictionary, dt: float) -> void:
 				game.event("toll", [e.pos])
 			elif d < 9.0 and e.cool <= 0.0:
 				e.cool = 3.0
-				game.hull_damage(9.0, true)
+				game.hull_damage(9.0, true, e.pos)
 				game.event("stomp", [tpos])
 		W_CHARGE:
 			# the eye drags behind a moving tank; the last instant is locked
@@ -742,7 +747,7 @@ func _walker(id: int, e: Dictionary, dt: float) -> void:
 			var a := eye_of(e)
 			var b := beam_end(e)
 			if _seg_dist(tpos + Vector3(0, 1.4, 0), a, b) < 2.7:
-				game.hull_damage(10.0 * dt, true)
+				game.hull_damage(10.0 * dt, false, a)
 				stats.beam_hits += dt
 			for cid in enemies.keys():
 				var c: Dictionary = enemies[cid]
@@ -754,7 +759,7 @@ func _walker(id: int, e: Dictionary, dt: float) -> void:
 			if e.t > 1.6:
 				e.state = W_HUNT
 				e.t = 0.0
-				e.cool = rng.randf_range(5.0, 8.0)
+				e.cool = rng.randf_range(6.5, 10.0)
 	e.path_t -= dt * int(e.state == W_PATROL)
 	var dy := clampf(angle_difference(e.ax, want_yaw), -turn * dt, turn * dt)
 	e.ax += dy
@@ -879,6 +884,8 @@ func fire_mg(from: Vector3, dir: Vector3) -> bool:
 		what = 1 if hs == CREATURE else 2
 		if hs == CREATURE:
 			e.hp -= 1.0
+			e.stun = 0.35
+			game.event("hurt", [hit, dir, 1.0])
 			if e.kind == SAPPER:
 				_detonate(hit, e)
 			elif e.hp <= 0.0:
@@ -961,6 +968,7 @@ func _shell_hits(s: Dictionary) -> bool:
 				var dmg := _walker_hit(e, p, s.kind)
 				if dmg > 0.0:
 					game.event("clang", [p])
+					game.event("hurt", [id, s.vel.normalized(), dmg])
 					_hurt(id, e, dmg)
 					explode(p, s.kind)
 					return true
@@ -971,6 +979,7 @@ func _shell_hits(s: Dictionary) -> bool:
 				if e.type == TURRET:
 					if e.hp > (2.0 if s.kind == 0 else 1.0):
 						game.event("ricochet", [p])
+					game.event("hurt", [id, s.vel.normalized(), 1.0])
 					_hurt(id, e, 2.0 if s.kind == 0 else 1.0)
 				elif e.kind == SAPPER:
 					_detonate(id, e)
@@ -994,7 +1003,7 @@ func _walker_hit(e: Dictionary, p: Vector3, kind: int) -> float:
 	if p.distance_to(e.pos + Vector3(0, 13, 0)) > 14.0:
 		return 0.0
 	if p.distance_to(eye_of(e)) < 1.6:
-		return 5.0 if kind == 0 else 3.0
+		return 4.0 if kind == 0 else 2.5
 	if p.distance_to(e.pos + Vector3(0, Monsters.WALK_H + 2.2, 0)) < 3.2:
 		return 1.5 if kind == 0 else 1.0
 	for i in 3:
@@ -1011,7 +1020,7 @@ func explode(p: Vector3, kind: int) -> void:
 	if kind == 1:
 		_blast(p, 7.0)
 		if p.distance_to(game.tank_pos) < 7.0:
-			game.hull_damage(8.0, true)
+			game.hull_damage(8.0, true, p)
 	game.event("boom", [p, kind])
 
 
@@ -1038,6 +1047,8 @@ func on_event(what: String, a: Array) -> void:
 				say.call("toll", a[0], 1.0, 0.6, 300.0)
 			else:
 				Fx.boom(self, a[0] + Vector3(0, 2, 0), 1.2)
+		"hurt":
+			_flinch(a[0], a[1], a[2])
 		"squish":
 			Fx.blood(self, a[0] + Vector3(0, 0.5, 0), Vector3.UP, 26)
 		"clang":
@@ -1054,11 +1065,48 @@ func on_event(what: String, a: Array) -> void:
 			say.call("stomp", a[0], 1.0, 1.0, 140.0)
 
 
+## Knock a model about where it was struck, and tear bits off the giant.
+func _flinch(id: int, dir: Vector3, dmg: float) -> void:
+	var v: Node3D = visuals.get(id)
+	var e: Dictionary = enemies.get(id, {})
+	if v == null or e.is_empty():
+		return
+	var loc := dir.rotated(Vector3.UP, -e.yaw)
+	v.set_meta("kick", Vector2(-loc.z, loc.x) * (0.55 if e.type == CREATURE else 0.10 + 0.05 * dmg))
+	if e.type == CREATURE:
+		Fx.blood(self, e.pos + Vector3(0, 1.1, 0), dir, 8)
+		Fx.debris(self, e.pos + Vector3(0, 1.3, 0), dir, 2, 0.16)
+	elif e.type == WALKER:
+		var c: Vector3 = e.pos + Vector3(0, Monsters.WALK_H + 1.5, 0)
+		Fx.debris(self, c, dir, 3 + int(dmg * 2.0), 0.7)
+		Fx.puff(self, c, 2.0, Color(0.12, 0.11, 0.11, 0.8), 10)
+	else:
+		Fx.debris(self, e.pos + Vector3(0, 3, 0), dir, 6, 0.5)
+
+
+func _kick_of(v: Node3D, dt: float) -> Vector2:
+	var k: Vector2 = v.get_meta("kick", Vector2.ZERO)
+	k *= exp(-5.0 * dt)
+	v.set_meta("kick", k)
+	return k
+
+
+func clear_all() -> void:
+	enemies.clear()
+	packs.clear()
+	for s in shells:
+		if is_instance_valid(s.node):
+			s.node.queue_free()
+	shells.clear()
+	_suppress_t = 0.0
+	noise = 0.0
+
+
 func snapshot() -> Array:
 	var out := []
 	for id in enemies:
 		var e: Dictionary = enemies[id]
-		out.append_array([id, e.type, e.kind, snappedf(e.pos.x, 0.01), snappedf(e.pos.y, 0.01), snappedf(e.pos.z, 0.01), snappedf(e.yaw, 0.01), e.state, snappedf(e.ax, 0.001), snappedf(e.ay, 0.001)])
+		out.append_array([id, e.type, e.kind, snappedf(e.pos.x, 0.01), snappedf(e.pos.y, 0.01), snappedf(e.pos.z, 0.01), snappedf(e.yaw, 0.01), e.state, snappedf(e.ax, 0.001), snappedf(e.ay, 0.001), snappedf(e.hp / e.max, 0.01)])
 	return out
 
 
@@ -1078,6 +1126,8 @@ func apply_snapshot(a: Array) -> void:
 		e.state = a[i + 7]
 		e.target_ax = a[i + 8]
 		e.target_ay = a[i + 9]
+		e.hp = a[i + 10]
+		e.max = 1.0
 		i += STRIDE
 	for id in enemies.keys():
 		if not seen.has(id):
@@ -1170,6 +1220,13 @@ func _draw_creature(id: int, e: Dictionary, v: Node3D, dt: float) -> void:
 				y = absf(sin(gait)) * 0.14 * mv
 			if e.state == FLEE:
 				light = 0.4
+	var kick := _kick_of(v, dt)
+	if e.hp < 2.5 and e.max > 3.5 or e.max == 1.0 and e.hp < 0.4:
+		# badly hurt: limps, lamp cutting out
+		roll += 0.22 * maxf(sin(gait), 0.0)
+		light *= 0.25 + 0.75 * float(fmod(t * 1.7, 0.5) < 0.3)
+	pitch += kick.x
+	roll += kick.y
 	anim.rotation.x = lerpf(anim.rotation.x, pitch, k)
 	anim.rotation.z = lerpf(anim.rotation.z, roll, k * (0.5 if e.state == DEAD else 1.0))
 	anim.position.y = lerpf(anim.position.y, y, k)
@@ -1237,6 +1294,20 @@ func _draw_walker(e: Dictionary, v: Node3D, dt: float) -> void:
 	head.rotation.x = (0.28 * sin(t * 5.0) * exp(-fmod(t, 3.0)) if e.state == W_STAGGER else 0.0)
 	body.position.y = Monsters.WALK_H + 0.22 * sin(t * 1.7)
 	body.rotation.z = lerpf(body.rotation.z, 0.05 * sin(t * 0.9) + (0.22 * sin(t * 6.0) if e.state == W_STAGGER else 0.0), 1.0 - exp(-5.0 * dt))
+	# damage stages: smoke, then fire, then a lurching gait
+	var hurt: float = 1.0 - e.hp / e.max
+	var kick := _kick_of(v, dt)
+	body.rotation.x = lerpf(body.rotation.x, kick.x * 2.0, 1.0 - exp(-14.0 * dt))
+	body.rotation.z += kick.y * 0.5 + 0.07 * hurt * sin(t * 2.3)
+	body.position.y -= 1.6 * hurt * absf(sin(t * 0.85)) * clampf(vel.length() / 3.0, 0.0, 1.0)
+	v.set_meta("smoke_t", v.get_meta("smoke_t", 0.0) - dt)
+	if hurt > 0.2 and v.get_meta("smoke_t") <= 0.0:
+		v.set_meta("smoke_t", lerpf(0.7, 0.16, hurt))
+		var top: Vector3 = body.global_position + Vector3(0, 3.0, 0)
+		Fx.puff(self, top, 1.2 + hurt * 1.4, Color(0.09, 0.08, 0.08, 0.75), 4)
+		if hurt > 0.5:
+			Fx.embers(self, body.global_position + Vector3(0, 1.2, 0), 5)
+			spot.light_energy *= 0.35 + 0.65 * float(fmod(t, 0.33) < 0.2)
 	var chains: Array = v.get_meta("chains")
 	for i in chains.size():
 		chains[i].rotation = Vector3(0.10 * sin(t * 1.3 + i * 1.7), 0, 0.10 * sin(t * 1.1 + i * 2.3) + clampf(vel.length(), 0, 5) * 0.02)

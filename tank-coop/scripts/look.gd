@@ -76,6 +76,9 @@ static func make_view(parent: Node, shrink := 2) -> Array:
 	parent.add_child(c)
 	var v := SubViewport.new()
 	v.own_world_3d = true
+	v.audio_listener_enable_3d = true
+	c.name = "View"
+	v.name = "Vp"
 	v.positional_shadow_atlas_size = 1024
 	v.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	c.add_child(v)
@@ -108,7 +111,7 @@ static func set_mode(cam: Camera3D, container: SubViewportContainer, inside: boo
 	cam.far = 20.0 if inside else 260.0
 	var m: ShaderMaterial = container.material
 	m.set_shader_parameter("exposure", 2.7 if inside else 1.45)
-	m.set_shader_parameter("saturation", 0.82 if inside else 0.72)
+	m.set_shader_parameter("saturation", 0.66 if inside else 0.72)
 	m.set_shader_parameter("shadow_tint", Vector3(1.0, 0.86, 0.74) if inside else Vector3(0.94, 0.98, 1.06))
 	m.set_shader_parameter("vignette", 1.0 if inside else 0.8)
 	m.set_shader_parameter("levels", 40.0)
@@ -155,3 +158,32 @@ static func make_dust(parent: Node3D) -> CPUParticles3D:
 	p.mesh.material = Kit.sprite_mat("halo", true, Color(1.0, 0.6, 0.3, 0.45))
 	p.layers = 2
 	return p
+
+
+## Time of day and weather per mission: fog colour, fog density, sky gloom,
+## horizon glow, sun colour, sun strength, ambient strength.
+const MOODS := {
+	"dawn": [Color(0.165, 0.155, 0.165), 0.015, 0.9, Color(0.16, 0.07, 0.03), Color(0.95, 0.80, 0.66), 0.75, 0.85],
+	"grey": [Color(0.17, 0.18, 0.20), 0.014, 1.15, Color(0, 0, 0), Color(0.80, 0.84, 0.92), 0.95, 1.05],
+	"fog": [Color(0.13, 0.135, 0.14), 0.040, 0.7, Color(0, 0, 0), Color(0.72, 0.76, 0.82), 0.45, 0.85],
+	"night": [Color(0.045, 0.055, 0.080), 0.016, 0.34, Color(0.0, 0.0, 0.0), Color(0.55, 0.66, 0.95), 0.40, 0.50],
+	"red": [Color(0.19, 0.095, 0.065), 0.017, 0.75, Color(0.30, 0.07, 0.02), Color(1.0, 0.56, 0.38), 0.80, 0.75],
+	"dusk": [Color(0.15, 0.115, 0.115), 0.013, 0.7, Color(0.30, 0.12, 0.04), Color(1.0, 0.68, 0.46), 0.95, 0.70],
+}
+
+
+static func set_mood(root: Node, mood: String) -> void:
+	var m: Array = MOODS[mood]
+	for c in root.get_children():
+		if c is WorldEnvironment:
+			var e: Environment = c.environment
+			e.fog_light_color = m[0]
+			e.fog_density = m[1]
+			e.ambient_light_energy = m[6]
+			var sm: ShaderMaterial = e.sky.sky_material
+			sm.set_shader_parameter("gloom", m[2])
+			sm.set_shader_parameter("glow", m[3])
+			sm.set_shader_parameter("haze", Vector3(m[0].r, m[0].g, m[0].b) * 1.05 / m[2])
+		elif c is DirectionalLight3D:
+			c.light_color = m[4]
+			c.light_energy = m[5]

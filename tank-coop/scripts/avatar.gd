@@ -7,6 +7,8 @@ const L := 2
 
 var legs: Array[Node3D] = []
 var arms: Array[Node3D] = []
+var knees: Array[Node3D] = []
+var elbows: Array[Node3D] = []
 var head: Node3D
 var body: Node3D
 var held: Node3D
@@ -55,35 +57,8 @@ func setup(hat: Color, pname: String, seed_: int) -> void:
 	head.position = Vector3(0, 1.50, 0)
 	_face(rng, look, skin, hat)
 	for s in [-1, 1]:
-		var leg := Node3D.new()
-		body.add_child(leg)
-		leg.position = Vector3(s * 0.11, 0.83, 0)
-		var lk := Kit.new(seed_ + 3, Kit.T_CLOTH, 2.2, 0.006)
-		lk.loft(Transform3D.IDENTITY, [[Vector3(0, 0.03, 0), 0.10, 0.12], [Vector3(0, -0.2, 0), 0.105, 0.115], [Vector3(0, -0.42, -0.01), 0.08, 0.085], [Vector3(0, -0.5, 0), 0.085, 0.09]], 9, Color(0.26, 0.25, 0.22))
-		lk.tex = Kit.T_LEATHER
-		lk.loft(Transform3D.IDENTITY, [[Vector3(0, -0.48, 0), 0.10, 0.10], [Vector3(0, -0.52, 0), 0.085, 0.09], [Vector3(0, -0.72, 0), 0.07, 0.08], [Vector3(0, -0.77, -0.05), 0.07, 0.14], [Vector3(0, -0.83, -0.05), 0.07, 0.15]], 9, Color(0.16, 0.12, 0.10))
-		lk.instance(leg, false, L)
-		legs.append(leg)
-		var arm := Node3D.new()
-		body.add_child(arm)
-		arm.position = Vector3(s * 0.232, 1.33, 0)
-		var ak := Kit.new(seed_ + 4, Kit.T_CLOTH, 2.2, 0.006)
-		var as_ := []
-		for i in 7:
-			var f := i / 6.0
-			var c := Vector3(s * (0.03 + 0.05 * sin(f * 2.4)), 0.04 - f * 0.50, -0.04 * f * f)
-			as_.append([c, 0.064 - f * 0.014 + 0.007 * (i % 2), 0.072 - f * 0.014 + 0.007 * (i % 2)])
-		as_.push_front([Vector3(s * 0.012, 0.072, 0), 0.046, 0.050])
-		as_.push_front([Vector3(-s * 0.005, 0.088, 0), 0.015, 0.018])
-		ak.loft(Transform3D.IDENTITY, as_, 9, coat * 0.95)
-		ak.tex = Kit.T_LEATHER
-		var hp := Vector3(s * 0.065, -0.50, -0.045)
-		ak.loft(Kit.xf(hp), [[Vector3(0, 0.05, 0), 0.055, 0.06], [Vector3(0, 0.0, 0), 0.04, 0.045], [Vector3(0, -0.05, 0), 0.03, 0.05], [Vector3(0, -0.09, -0.005), 0.026, 0.05]], 8, Color(0.24, 0.16, 0.11))
-		for f in 4:
-			ak.pipe([hp + Vector3(0, -0.08, -0.04 + f * 0.024), hp + Vector3(-s * 0.012, -0.13, -0.042 + f * 0.023), hp + Vector3(-s * 0.035, -0.155, -0.04 + f * 0.022)], 0.012, Color(0.22, 0.15, 0.10), 5)
-		ak.pipe([hp + Vector3(0, -0.03, -0.045), hp + Vector3(-s * 0.02, -0.075, -0.075)], 0.014, Color(0.22, 0.15, 0.10), 5)
-		ak.instance(arm, false, L)
-		arms.append(arm)
+		_leg(s, seed_)
+		_arm(s, seed_, coat)
 	var lab := Label3D.new()
 	lab.text = pname
 	lab.font = load("res://fonts/VT323.ttf")
@@ -101,6 +76,50 @@ func setup(hat: Color, pname: String, seed_: int) -> void:
 
 
 const H90 := PI * 0.5
+
+
+func _leg(s: int, seed_: int) -> void:
+	var leg := Node3D.new()
+	body.add_child(leg)
+	leg.position = Vector3(s * 0.11, 0.83, 0)
+	var cloth := Color(0.26, 0.25, 0.22)
+	var tk := Kit.new(seed_ + 3, Kit.T_CLOTH, 2.2, 0.006)
+	tk.loft(Transform3D.IDENTITY, [[Vector3(0, 0.05, 0), 0.07, 0.08], [Vector3(0, 0.03, 0), 0.10, 0.12], [Vector3(0, -0.2, 0), 0.105, 0.115], [Vector3(0, -0.38, -0.01), 0.085, 0.09], [Vector3(0, -0.45, -0.01), 0.07, 0.075], [Vector3(0, -0.47, -0.01), 0.03, 0.03]], 9, cloth)
+	tk.instance(leg, false, L)
+	legs.append(leg)
+	var knee := Node3D.new()
+	leg.add_child(knee)
+	knee.position = Vector3(0, -0.41, -0.01)
+	var bk := Kit.new(seed_ + 6, Kit.T_CLOTH, 2.2, 0.006)
+	bk.loft(Transform3D.IDENTITY, [[Vector3(0, 0.05, 0), 0.05, 0.05], [Vector3(0, 0.02, 0), 0.078, 0.082], [Vector3(0, -0.09, 0.01), 0.085, 0.09]], 9, cloth)
+	bk.tex = Kit.T_LEATHER
+	bk.loft(Transform3D.IDENTITY, [[Vector3(0, -0.07, 0.01), 0.10, 0.10], [Vector3(0, -0.11, 0.01), 0.085, 0.09], [Vector3(0, -0.31, 0.01), 0.07, 0.08], [Vector3(0, -0.36, -0.04), 0.07, 0.14], [Vector3(0, -0.42, -0.04), 0.07, 0.15]], 9, Color(0.16, 0.12, 0.10))
+	bk.instance(knee, false, L)
+	knees.append(knee)
+
+
+func _arm(s: int, seed_: int, coat: Color) -> void:
+	var arm := Node3D.new()
+	body.add_child(arm)
+	arm.position = Vector3(s * 0.232, 1.33, 0)
+	var bend := Vector3(s * 0.072, -0.21, -0.01)
+	var uk := Kit.new(seed_ + 4, Kit.T_CLOTH, 2.2, 0.006)
+	uk.loft(Transform3D.IDENTITY, [[Vector3(-s * 0.005, 0.088, 0), 0.015, 0.018], [Vector3(s * 0.012, 0.072, 0), 0.046, 0.050], [Vector3(s * 0.03, 0.04, 0), 0.064, 0.072], [Vector3(s * 0.055, -0.05, 0), 0.068, 0.076], [Vector3(s * 0.068, -0.13, 0), 0.060, 0.067], [bend, 0.060, 0.066], [bend + Vector3(0, -0.045, 0), 0.03, 0.035]], 9, coat * 0.95)
+	uk.instance(arm, false, L)
+	arms.append(arm)
+	var el := Node3D.new()
+	arm.add_child(el)
+	el.position = bend
+	var ak := Kit.new(seed_ + 7, Kit.T_CLOTH, 2.2, 0.006)
+	ak.loft(Transform3D.IDENTITY, [[Vector3(0, 0.045, 0), 0.03, 0.03], [Vector3(0, 0.02, 0), 0.058, 0.063], [Vector3(0, -0.09, -0.005), 0.060, 0.064], [Vector3(-s * 0.004, -0.17, -0.015), 0.050, 0.055], [Vector3(-s * 0.008, -0.25, -0.03), 0.054, 0.060]], 9, coat * 0.95)
+	ak.tex = Kit.T_LEATHER
+	var hp := Vector3(-s * 0.008, -0.29, -0.035)
+	ak.loft(Kit.xf(hp), [[Vector3(0, 0.05, 0), 0.055, 0.06], [Vector3(0, 0.0, 0), 0.04, 0.045], [Vector3(0, -0.05, 0), 0.03, 0.05], [Vector3(0, -0.09, -0.005), 0.026, 0.05]], 8, Color(0.24, 0.16, 0.11))
+	for f in 4:
+		ak.pipe([hp + Vector3(0, -0.08, -0.04 + f * 0.024), hp + Vector3(-s * 0.012, -0.13, -0.042 + f * 0.023), hp + Vector3(-s * 0.035, -0.155, -0.04 + f * 0.022)], 0.012, Color(0.22, 0.15, 0.10), 5)
+	ak.pipe([hp + Vector3(0, -0.03, -0.045), hp + Vector3(-s * 0.02, -0.075, -0.075)], 0.014, Color(0.22, 0.15, 0.10), 5)
+	ak.instance(el, false, L)
+	elbows.append(el)
 
 
 func _face(rng: RandomNumberGenerator, look: int, skin: Color, hat: Color) -> void:
@@ -255,9 +274,12 @@ func update_anim(delta: float) -> void:
 	if seated:
 		legs[0].rotation.x = 1.4
 		legs[1].rotation.x = 1.4
+		knees[0].rotation.x = -1.35
+		knees[1].rotation.x = -1.35
 		body.position.y = -0.24
-		arms[0].rotation.x = 1.0
-		arms[1].rotation.x = 1.0
+		for i in 2:
+			arms[i].rotation.x = 0.55
+			elbows[i].rotation.x = 0.75
 		return
 	body.position.y = 0.0
 	if spd > 0.2:
@@ -267,6 +289,10 @@ func update_anim(delta: float) -> void:
 	var sw := sin(_walk) * 0.6
 	legs[0].rotation.x = sw
 	legs[1].rotation.x = -sw
+	knees[0].rotation.x = -maxf(-sw, 0.0) * 1.1 - 0.05
+	knees[1].rotation.x = -maxf(sw, 0.0) * 1.1 - 0.05
 	var carrying := held.get_child_count() > 0
 	arms[0].rotation.x = 1.2 if carrying else -sw * 0.8
 	arms[1].rotation.x = 1.2 if carrying else sw * 0.8
+	elbows[0].rotation.x = 0.35
+	elbows[1].rotation.x = 0.35

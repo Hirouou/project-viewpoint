@@ -49,6 +49,15 @@ static func sees(a: Vector2, b: Vector2, grow := 0.0) -> bool:
 	return true
 
 
+## Seeded shuffle: every phone must build the same streets.
+func _shuffle(a: Array) -> void:
+	for i in range(a.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var t = a[i]
+		a[i] = a[j]
+		a[j] = t
+
+
 static func node_pos(ix: int, jz: int) -> Vector2:
 	return Vector2((ix + 0.5) * CELL, (jz + 0.5) * CELL)
 
@@ -82,7 +91,7 @@ func _plan() -> void:
 				segs.append([Vector2i(ix, jz), Vector2i(ix + 1, jz)])
 			if jz < JMAX:
 				segs.append([Vector2i(ix, jz), Vector2i(ix, jz + 1)])
-	segs.shuffle()
+	_shuffle(segs)
 	var closed := {}
 	var want := 30
 	for s in segs:
@@ -115,7 +124,7 @@ func _plan() -> void:
 	for bl in blocks:
 		if bl.j <= JMAX - 2:
 			cand.append(bl)
-	cand.shuffle()
+	_shuffle(cand)
 	var per_row := {}
 	for bl in cand:
 		if turret_spots.size() >= 14:
@@ -152,14 +161,13 @@ func _plan() -> void:
 	obstacles.append(Rect2(-400, -900, 800, 240))
 
 
+## Every crossing must stay reachable: missions may send the crew to any.
 func _connected(closed: Dictionary) -> bool:
 	var start := Vector2i(0, JMAX)
 	var seen := {start: true}
 	var q := [start]
 	while q.size() > 0:
 		var n: Vector2i = q.pop_back()
-		if n.y == JMIN - 1:
-			return true
 		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 			var m: Vector2i = n + d
 			if m.x < IMIN - 1 or m.x > IMAX or m.y < JMIN - 1 or m.y > JMAX:
@@ -172,15 +180,17 @@ func _connected(closed: Dictionary) -> bool:
 				continue
 			seen[m] = true
 			q.append(m)
-	return false
+	return seen.size() == (IMAX - IMIN + 2) * (JMAX - JMIN + 2)
 
 
 # ------------------------------------------------------------------ building
 const FAR := 185.0  # everything past this is lost in the haze
 
 
-func build(root: Node3D) -> void:
+func build(root: Node3D, only_near := 0.0) -> void:
 	for bl in blocks:
+		if only_near > 0.0 and bl.rect.get_center().distance_to(Vector2(START.x, START.z)) > only_near:
+			continue
 		var k := Kit.new(bl.j * 31 + bl.i * 7 + 5, Kit.T_CONCRETE, 0.3, 0.05)
 		var g := Kit.new(bl.j * 17 + bl.i + 3)
 		k.snow_tops = true

@@ -6,7 +6,8 @@ signal players_changed
 signal joined
 signal join_failed
 signal host_lost
-signal game_started(seed: int)
+signal game_started(mission: int)
+signal peer_ready(id: int)
 
 const PORT := 24890
 const DISC_PORT := 24891
@@ -174,25 +175,56 @@ func _kick(_why: String) -> void:
 	join_failed.emit()
 
 
-func start_game() -> void:
+func start_game(mission: int) -> void:
 	if not is_host():
 		return
-	var seed := randi() % 100000
 	in_game = true
-	_begin.rpc(seed)
-	_begin(seed)
+	_begin.rpc(mission)
+	_begin(mission)
 
 
 @rpc("authority", "reliable")
-func _begin(seed: int) -> void:
+func _begin(mission: int) -> void:
 	in_game = true
-	game_started.emit(seed)
+	game_started.emit(mission)
+
+
+## Phones report in once their city is built; the host waits for them.
+@rpc("any_peer", "reliable")
+func im_ready() -> void:
+	peer_ready.emit(multiplayer.get_remote_sender_id())
 
 
 func hat_color(id: int) -> Color:
 	if players.has(id):
 		return HAT_COLORS[int(players[id].idx) % HAT_COLORS.size()]
 	return HAT_COLORS[0]
+
+
+## Pick a post in the lobby. The host has the last word on clashes.
+func choose_post(p: String) -> void:
+	if is_host():
+		_set_post(my_id(), p)
+	else:
+		_ask_post.rpc_id(1, p)
+
+
+@rpc("any_peer", "reliable")
+func _ask_post(p: String) -> void:
+	if is_host():
+		_set_post(multiplayer.get_remote_sender_id(), p)
+
+
+func _set_post(id: int, p: String) -> void:
+	if not players.has(id) or not p in ["mot", "ati", "cap", "fog"]:
+		return
+	for o in players:
+		if o != id and players[o].get("post", "") == p:
+			return
+	players[id].post = p
+	if multiplayer.get_peers().size() > 0:
+		_sync_players.rpc(players)
+	players_changed.emit()
 
 
 func pname(id: int) -> String:
