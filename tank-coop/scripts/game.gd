@@ -15,7 +15,7 @@ const RALLY := 15.0
 const RALLY_WAIT := 50.0
 const STAND := {"mot": TankInt.SEATS.driver.pos, "ati": TankInt.SEATS.gunner.pos, "cap": TankInt.SEATS.commander.pos, "fog": TankInt.SEATS.bow.pos}
 ## Where the close-up camera sits for each post.
-const FACE := {"mot": Vector3(-0.86, 1.36, -2.78), "ati": Vector3(1.74, 2.06, -0.74), "cap": Vector3(-0.74, 2.70, 1.16), "fog": Vector3(0.88, 1.36, -2.76)}
+static var FACE := {"mot": Vector3(-0.86, 1.36, -2.78), "ati": Vector3(1.74, 2.06, -0.74), "cap": Vector3(-0.74, 2.70, 1.16), "fog": Vector3(0.90, 1.50, -2.20)}
 
 var story: Dictionary
 var data: Dictionary
@@ -1606,7 +1606,7 @@ func _next_shot() -> void:
 	shot_len = 0.9
 	for l in shots[shot].slice(1):
 		shot_len += Voice.length(l[0], l[1]) + 0.28
-	shot_len = maxf(shot_len, 3.6)
+	shot_len = maxf(shot_len, 5.4 if shots[shot][0] == "fall" else 3.6)
 	combat.clear_all()
 	tank_yaw = 0.0
 	tank_speed = 0.0
@@ -1627,7 +1627,7 @@ func _next_shot() -> void:
 				war._enter(i)
 				war.tanks[i].pos = City.at(18 + War.SPOT[i].x * 0.7, 26 - i * 7)
 			if shots[shot][0] == "fall":
-				war.plane_down(62.0)
+				war.plane_down(58.0, 1.7)
 		"giant":
 			var id := combat.spawn_walker(City.at(18, -62 + 12 * (shot % 2)))
 			combat.enemies[id].yaw = PI

@@ -432,7 +432,7 @@ func struck(p: Vector3) -> bool:
 func _shelling(dt: float) -> void:
 	_arty_t -= dt
 	if _arty_t <= 0.0:
-		_arty_t = lerpf(9.0, 1.5, level) * rng.randf_range(0.5, 1.4)
+		_arty_t = lerpf(7.0, 1.0, level) * rng.randf_range(0.5, 1.4)
 		var us := _v2(game.tank_pos)
 		var p := Vector2.INF
 		if rng.randf() < 0.3 and _living() > 5:
@@ -458,13 +458,14 @@ func shell_at(p: Vector2, size: float, delay: float, ours := false) -> void:
 
 
 ## One of ours is hit overhead and comes down in front of the crew.
-func plane_down(dist := 0.0) -> void:
+func plane_down(dist := 0.0, early := 0.0) -> void:
 	var a := atan2(_front.x, _front.y) + rng.randf_range(-0.35, 0.35)
 	var p := _v2(game.tank_pos) + Vector2(sin(a), cos(a)) * (dist if dist > 0.0 else rng.randf_range(60.0, 110.0))
 	p.x = clampf(p.x, -135, 135)
-	var from := a + PI * 0.5 * (1.0 if rng.randf() < 0.5 else -1.0) + rng.randf_range(-0.3, 0.3)
-	_emit("plane", ["fall", City.at(p.x, p.y), from, rng.randi() % 999])
-	_due.append([FALL_T, "crash", [City.at(p.x, p.y), 1.0]])
+	# it comes over the enemy, towards us
+	var from := a + rng.randf_range(0.3, 0.85) * (1.0 if rng.randf() < 0.5 else -1.0)
+	_emit("plane", ["fall", City.at(p.x, p.y), from, rng.randi() % 999, early])
+	_due.append([FALL_T - early, "crash", [City.at(p.x, p.y), 1.0]])
 
 
 ## Three planes sweep the ground ahead: the cavalry.
@@ -610,7 +611,7 @@ func _launch(a: Array) -> void:
 		var made := WarModels.plane(a[3] % 5 + i)
 		add_child(made[0])
 		var lag := i * (0.0 if kind == "raid" else 0.35)
-		_planes.append({"root": made[0], "props": made[1], "kind": kind, "at": a[1], "from": a[2], "t": -lag, "i": i, "smoke": null, "hit": false})
+		_planes.append({"root": made[0], "props": made[1], "kind": kind, "at": a[1], "from": a[2], "t": (a[4] if a.size() > 4 else 0.0) - lag, "i": i, "smoke": null, "hit": false})
 		made[0].visible = false
 	Sfx.play3d("plane", a[1] + Vector3(0, 40, 0), self, 1.0, 0.95, 420.0)
 

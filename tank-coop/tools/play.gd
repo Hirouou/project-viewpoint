@@ -111,12 +111,14 @@ func _process(d: float) -> void:
 				var w: PackedStringArray = q.split(":")
 				if play >= float(w[0]) and play < float(w[0]) + 0.2 and game.my_post != w[1]:
 					game.act("post", w[1])
+					if w[1] == "fog":
+						game.breech = 0
 			game.eye_in = not (game.my_post == "fog" and game.fog_up)
 		else:
 			game.eye_in = not (play > 1.0 and play < 5.0)
 		if game.state == "cut" and a.size() < 5:
 			game.act("skip")
-		if fmod(play, 10.0) < 0.05:
+		if game.state == "play" and fmod(play, 10.0) < 0.05:
 			print("demo ", int(play), " calls ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " prims ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " killed ", game.combat.stats.killed)
 		if play > float(a[2]):
 			get_tree().quit()
@@ -146,6 +148,17 @@ func _shots() -> void:
 		get_tree().quit()
 		return
 	var p: PackedStringArray = plan[0].split(":")
+	if p[0].begins_with("f") and cut > 19.5:
+		# "f1.2_1.4_-2.6": try another place for the camera on Ana
+		var v := p[0].substr(1).split("_")
+		Game.FACE.fog = Vector3(float(v[0]), float(v[1]), float(v[2]))
+		tele += 1.0
+		if int(tele) % 3 == 0:
+			_snap_png("face_" + p[0])
+			plan.pop_front()
+		return
+	if p[0].begins_with("f"):
+		return
 	if p[0].begins_with("c"):
 		if cut >= float(p[0].substr(1)):
 			_snap_png("cut_" + p[0])

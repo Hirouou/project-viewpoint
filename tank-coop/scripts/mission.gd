@@ -245,7 +245,7 @@ func _stand(s: Array, dt: float) -> bool:
 		line = 100.0
 		_wave = 0
 		_waves = maxi(3, int((secs - 20.0) / lerpf(40.0, 28.0, power)))
-		_wave_t = 7.0
+		_wave_t = 3.0
 		_lost = g.war.lost_men
 		_called = false
 	hold_left = maxf(secs - t, 0.0)
