@@ -28,6 +28,14 @@ func _draw() -> void:
 	if game == null or game.city == null:
 		return
 	var city: City = game.city
+	# hills, shaded by height
+	for j in 24:
+		for i in 11:
+			var w := Vector2(-150 + i * 27.3, 70 - j * 29.6)
+			var h := City.ground(w.x + 13, w.y - 15)
+			var a := _to_map(w)
+			var b := _to_map(w + Vector2(27.3, -29.6))
+			draw_rect(Rect2(Vector2(a.x, b.y), Vector2(b.x - a.x, a.y - b.y)), Color(0.35, 0.24, 0.12, clampf(h / 70.0, 0.0, 0.5)))
 	for bl in city.blocks:
 		var r: Rect2 = bl.rect
 		var a := _to_map(r.position)

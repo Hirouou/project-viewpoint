@@ -97,14 +97,31 @@ func _process(d: float) -> void:
 		downs += 1
 	prev_state = game.state
 	low = minf(low, game.hull)
-	if a[0] == "auto":
+	if a[0] == "demo":
+		game.demo = true
+		game.eye_in = not (play > 1.0 and play < 5.0)
+		if game.state == "cut":
+			game.act("skip")
+		if fmod(play, 10.0) < 0.05:
+			print("demo ", int(play), " calls ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " prims ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " killed ", game.combat.stats.killed)
+		if play > float(a[2]):
+			get_tree().quit()
+	elif a[0] == "auto":
 		if game.state == "play" and game.posts.ati != 0:
 			game.event("posts", [{"mot": 0, "ati": 0, "cap": 0, "fog": 0}])
+			game.soft = a.size() > 3
 		if game.mission.i != last_i:
 			if last_i >= 0 and last_i < game.data.steps.size():
 				log_.append([snappedf(step_t, 1), last_i, game.data.steps[last_i].slice(0, 3 if game.data.steps[last_i][0] not in ["say", "talk"] else 1)])
 			last_i = game.mission.i
+			print("tick m", a[1], " step ", last_i, " min ", snappedf(play / 60.0, 0.1), " downs ", downs, " wall ", Time.get_ticks_msec() / 1000)
 			step_t = 0.0
+		if step_t > 100.0 and fmod(step_t, 60.0) < 0.05:
+			var near := []
+			for e in game.combat.enemies.values():
+				if e.state != Combat.DEAD:
+					near.append([e.type, e.state, int(e.pos.distance_to(game.tank_pos)), e.see, snappedf(e.hp, 0.1), game.combat.packs.get(e.pack, {}).get("phase", "")])
+			print("tick m", a[1], " WAIT step ", last_i, " ", int(step_t), "s wall ", Time.get_ticks_msec() / 1000, " pos ", game.tank_pos.round(), " goal ", game.mission.goal, " spd ", snappedf(game.tank_speed, 0.1), " in ", game.input_l, "/", game.input_r, " tilt ", game._tilt, " gun ", snappedf(game.gun_pitch, 0.01), " he ", game.he, " ap ", game.ap, " foes ", near.slice(0, 6))
 		if play > float(a[2]) * 60.0:
 			_report("TIMEOUT")
 	else:

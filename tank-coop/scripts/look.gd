@@ -108,7 +108,7 @@ static func set_mode(cam: Camera3D, container: SubViewportContainer, inside: boo
 	cam.cull_mask = 2 if inside else 1
 	cam.environment = env_inside() if inside else null
 	cam.near = 0.03 if inside else 0.1
-	cam.far = 20.0 if inside else 260.0
+	cam.far = 20.0 if inside else 620.0
 	var m: ShaderMaterial = container.material
 	m.set_shader_parameter("exposure", 1.35 if inside else 1.45)
 	m.set_shader_parameter("saturation", 0.66 if inside else 0.72)
@@ -163,12 +163,12 @@ static func make_dust(parent: Node3D) -> CPUParticles3D:
 ## Time of day and weather per mission: fog colour, fog density, sky gloom,
 ## horizon glow, sun colour, sun strength, ambient strength.
 const MOODS := {
-	"dawn": [Color(0.165, 0.155, 0.165), 0.015, 0.9, Color(0.16, 0.07, 0.03), Color(0.95, 0.80, 0.66), 0.75, 0.85],
-	"grey": [Color(0.17, 0.18, 0.20), 0.014, 1.15, Color(0, 0, 0), Color(0.80, 0.84, 0.92), 0.95, 1.05],
-	"fog": [Color(0.13, 0.135, 0.14), 0.040, 0.7, Color(0, 0, 0), Color(0.72, 0.76, 0.82), 0.45, 0.85],
-	"night": [Color(0.045, 0.055, 0.080), 0.016, 0.34, Color(0.0, 0.0, 0.0), Color(0.55, 0.66, 0.95), 0.40, 0.50],
-	"red": [Color(0.19, 0.095, 0.065), 0.017, 0.75, Color(0.30, 0.07, 0.02), Color(1.0, 0.56, 0.38), 0.80, 0.75],
-	"dusk": [Color(0.15, 0.115, 0.115), 0.013, 0.7, Color(0.30, 0.12, 0.04), Color(1.0, 0.68, 0.46), 0.95, 0.70],
+	"dawn": [Color(0.165, 0.155, 0.165), 0.0046, 0.9, Color(0.16, 0.07, 0.03), Color(0.95, 0.80, 0.66), 0.75, 0.85],
+	"grey": [Color(0.17, 0.18, 0.20), 0.0042, 1.15, Color(0, 0, 0), Color(0.80, 0.84, 0.92), 0.95, 1.05],
+	"fog": [Color(0.13, 0.135, 0.14), 0.0120, 0.7, Color(0, 0, 0), Color(0.72, 0.76, 0.82), 0.45, 0.85],
+	"night": [Color(0.045, 0.055, 0.080), 0.0055, 0.34, Color(0.0, 0.0, 0.0), Color(0.55, 0.66, 0.95), 0.40, 0.50],
+	"red": [Color(0.19, 0.095, 0.065), 0.0052, 0.75, Color(0.30, 0.07, 0.02), Color(1.0, 0.56, 0.38), 0.80, 0.75],
+	"dusk": [Color(0.15, 0.115, 0.115), 0.0042, 0.7, Color(0.30, 0.12, 0.04), Color(1.0, 0.68, 0.46), 0.95, 0.70],
 }
 
 

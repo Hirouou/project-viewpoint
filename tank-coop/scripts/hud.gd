@@ -317,6 +317,7 @@ func _draw() -> void:
 	if g.posts.mot == 0:
 		for i in (5 if g.my_post == "fog" else 3):
 			_box("ord%d" % i, Rect2(18, 204 + i * 50, 126, 44), ["SEGUIR", "PARAR", "RÉ", "< VIRAR", "VIRAR >"][i], g.order == i, AMBER, 24)
+	_contacts()
 	_targets()
 	_marker()
 	if g.hitmark > 0.0 and g.lean >= 1.0:
@@ -502,6 +503,39 @@ func _bow_gunner() -> void:
 		if g.leaks[i]:
 			_box("do_leak%d" % i, Rect2(size.x - 372, y, 346, 58), "FECHAR VAZAMENTO", true, RED, 28)
 			y -= 66
+
+
+## Small amber ticks over anything in plain view and far away: at this
+## distance a phone screen hides what a man's eyes would catch.
+func _contacts() -> void:
+	if g.lean < 1.0:
+		return
+	_seen_t -= get_process_delta_time()
+	if _seen_t <= 0.0:
+		_seen_t = 0.35
+		_seen.clear()
+		for id in g.combat.enemies:
+			var e: Dictionary = g.combat.enemies[id]
+			if e.state != Combat.DEAD and e.pos.distance_to(g.tank_pos) > 38.0 and Combat.in_sight(e, g.tank_pos):
+				_seen.append(id)
+	var last := Vector2.INF
+	for id in _seen:
+		var e: Dictionary = g.combat.enemies.get(id, {})
+		if e.is_empty() or e.state == Combat.DEAD or g.combat.marked.has(id):
+			continue
+		var p: Vector3 = e.pos + Vector3(0, [2.4, 5.4, 19.0][e.type], 0)
+		if g.cam.is_position_behind(p):
+			continue
+		var s := g.cam.unproject_position(p) * size / Vector2(g.view[1].size)
+		if Rect2(Vector2(60, 60), size - Vector2(120, 160)).has_point(s):
+			draw_colored_polygon(PackedVector2Array([s, s + Vector2(-8, -12), s + Vector2(8, -12)]), Color(1.0, 0.72, 0.25, 0.85))
+			if s.distance_to(last) < 90.0:
+				continue
+			last = s
+			_txt(s - Vector2(0, 17), "%d m" % int(e.pos.distance_to(g.tank_pos)), 20, Color(1.0, 0.8, 0.45, 0.8), 1)
+
+var _seen := []
+var _seen_t := 0.0
 
 
 ## Red brackets on whatever the captain has marked.

@@ -46,6 +46,9 @@ var _uv2 := PackedVector2Array()
 var _cu := PackedFloat32Array()
 
 
+var lift := 0.0  # raises everything added from here on
+
+
 func _init(seed_: int = 1, tex_ := T_RUST, uvs_ := 1.1, edge_ := 0.012) -> void:
 	rng.seed = seed_
 	tex = tex_
@@ -144,6 +147,7 @@ func _v(p: Vector3, n: Vector3, c: Color, uv: Vector2, ed: Vector4, e := -1.0) -
 	if grime_h > 0.0:
 		var g := lerpf(0.5, 1.0, clampf(p.y / grime_h, 0.0, 1.0))
 		c = Color(c.r * g, c.g * g, c.b * g, c.a)
+	p.y += lift
 	_pv.append(p)
 	_pn.append(n)
 	_pc.append(c)

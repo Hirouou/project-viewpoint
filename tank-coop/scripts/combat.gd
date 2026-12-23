@@ -83,12 +83,17 @@ func _add(type: int, pos: Vector3, yaw: float, kind := 0) -> int:
 	var hp: float = [4.0, 2.0, 18.0][type]
 	if type == CREATURE and kind == SAPPER:
 		hp = 2.0
-	enemies[id] = {"id": id, "type": type, "kind": kind, "pos": pos, "yaw": yaw, "hp": hp, "max": hp, "stun": 0.0, "state": LURK if type == CREATURE else 0, "t": rng.randf_range(0, 5), "slot": -1, "vel": Vector3.ZERO, "ax": yaw, "ay": 0.0, "goal": pos, "path": [], "path_t": 0.0, "pack": 0, "cool": 5.0, "aware": 0.0, "seen": pos, "lost": 0.0, "from": pos, "role": 0}
+	enemies[id] = {"id": id, "type": type, "kind": kind, "pos": pos, "yaw": yaw, "hp": hp, "max": hp, "stun": 0.0, "state": LURK if type == CREATURE else 0, "t": rng.randf_range(0, 5), "slot": -1, "vel": Vector3.ZERO, "ax": yaw, "ay": 0.0, "goal": pos, "see": false, "vis": 0.0, "see_t": rng.randf() * 0.3, "path": [], "path_t": 0.0, "pack": 0, "cool": 5.0, "aware": 0.0, "seen": pos, "lost": 0.0, "from": pos, "role": 0}
 	stats.spawned += 1
 	return id
 
 
-func spawn_pack(at: Vector3, n: int) -> int:
+## In the open a pack is seen coming from far away: it advances in a loose
+## line and only closes in for the kill. A camp minds its own business until
+## it hears the crew.
+func spawn_pack(at: Vector3, n: int, phase := "") -> int:
+	if phase == "":
+		phase = "advance" if at.distance_to(game.tank_pos) > 75.0 and _is_open(at) and _is_open(game.tank_pos) else "stalk"
 	var pid := _next_id
 	_next_id += 1
 	var ids := []
@@ -98,11 +103,27 @@ func spawn_pack(at: Vector3, n: int) -> int:
 			kind = SAPPER
 		elif i == 4:
 			kind = HOWLER
-		var id := _add(CREATURE, at + Vector3(sin(i * 1.7) * 4.5, 0, cos(i * 1.7) * 4.5), 0.0, kind)
+		var id := _add(CREATURE, City.at(at.x + sin(i * 1.7) * 4.5, at.z + cos(i * 1.7) * 4.5), 0.0, kind)
 		enemies[id].pack = pid
 		ids.append(id)
-	packs[pid] = {"ids": ids, "phase": "stalk", "t": 0.0, "plan_t": 0.0, "start": n, "lost": 0}
+	packs[pid] = {"ids": ids, "phase": phase, "home": at, "told": false, "t": 0.0, "plan_t": 0.0, "start": n, "lost": 0}
 	return pid
+
+
+## Few houses about: nowhere to creep from corner to corner.
+func _is_open(p: Vector3) -> bool:
+	var i := roundi(p.x / City.CELL)
+	var j := roundi(p.z / City.CELL)
+	var n := 0
+	for di in [-1, 0, 1]:
+		for dj in [-1, 0, 1]:
+			n += int(City.built(i + di, j + dj))
+	return n < 4
+
+
+## Can the crew's eyes, or its enemies', reach each other?
+static func in_sight(e: Dictionary, from: Vector3) -> bool:
+	return City.looks(Vector2(from.x, from.z), Vector2(e.pos.x, e.pos.z), 2.8, [1.2, 3.0, 15.0][e.type])
 
 
 func spawn_walker(at: Vector3) -> int:
@@ -149,6 +170,11 @@ func host_update(dt: float) -> void:
 		if e.is_empty():
 			continue
 		e.t += dt
+		e.see_t -= dt
+		if e.see_t <= 0.0:
+			e.see_t = 0.3
+			e.see = e.state != DEAD and in_sight(e, game.tank_pos)
+		e.vis = e.vis + dt if e.see else maxf(0.0, e.vis - dt * 0.5)
 		match e.type:
 			CREATURE:
 				_creature(id, e, dt, throw_off)
@@ -202,19 +228,22 @@ func _director(dt: float) -> void:
 			spawn_pack(p, clampi(rng.randi_range(3, 4 + int(progress * 2)), 3, 6))
 
 
-## Street corner the crew cannot see, preferably ahead of the tank.
+## A corner the crew cannot see, or far enough off to be a sight worth
+## seeing; preferably ahead of the tank.
 func _spawn_point(dmin: float, dmax: float) -> Vector3:
 	var best := Vector3.INF
 	var score := -INF
-	for tries in 16:
+	for tries in 24:
 		var n: Vector2 = city.street_nodes[rng.randi() % city.street_nodes.size()]
-		var p := Vector3(n.x, 0, n.y)
+		var p := City.at(n.x, n.y)
 		var d := p.distance_to(game.tank_pos)
 		if d < dmin or d > dmax:
 			continue
 		var s: float = (p - game.tank_pos).normalized().dot(_fwd(game.tank_yaw)) + rng.randf() * 0.6
-		if City.sees(n, _flat(game.tank_pos)):
-			continue
+		if City.looks(n, _flat(game.tank_pos), 1.2, 2.8):
+			if d < 100.0:
+				continue
+			s += 0.7
 		if s > score:
 			score = s
 			best = p
@@ -241,6 +270,33 @@ func _pack(pid: int, p: Dictionary, dt: float) -> void:
 		packs.erase(pid)
 		return
 	match p.phase:
+		"camp":
+			var dd: float = p.home.distance_to(game.tank_pos)
+			if p.plan_t <= 0.0:
+				p.plan_t = rng.randf_range(2.5, 5.0)
+				for e in live:
+					e.goal = City.at(p.home.x + rng.randf_range(-9, 9), p.home.z + rng.randf_range(-9, 9))
+			if p.lost > 0 or dd < 48.0 or noise > 0.5 and dd < 260.0 and p.t > 1.0 or live.any(func(e): return e.hp < e.max):
+				p.phase = "advance"
+				p.t = 0.0
+				p.lost = 0
+		"advance":
+			if not p.told and live[0].see:
+				p.told = true
+				game.event("contact", [live[0].pos])
+			for i in live.size():
+				var e: Dictionary = live[i]
+				var to: Vector3 = game.tank_pos - e.pos
+				var side := Vector3(-to.z, 0, to.x).normalized() * (i - (live.size() - 1) * 0.5) * 9.0
+				e.goal = game.tank_pos + side * clampf(to.length() / 70.0, 0.0, 1.0)
+			if live.any(func(e): return e.pos.distance_to(game.tank_pos) < 42.0):
+				p.phase = "assault"
+				p.t = 0.0
+				p.lost = 0
+				p.start = live.size()
+				stats.assault += 1
+				_assign_roles(live)
+				game.event("chitter", [live[0].pos])
 		"stalk":
 			if p.plan_t <= 0.0:
 				p.plan_t = 3.5
@@ -277,7 +333,7 @@ func _pack(pid: int, p: Dictionary, dt: float) -> void:
 				for e in live:
 					e.goal = _cover(e, 45.0, 85.0, -1.0)
 			if p.t > 9.0:
-				p.phase = "stalk"
+				p.phase = "advance" if _is_open(live[0].pos) else "stalk"
 				p.t = 0.0
 				p.plan_t = 0.0
 				# leftovers join the nearest pack that is still planning
@@ -317,6 +373,8 @@ func _cover(e: Dictionary, dmin: float, dmax: float, clock: float) -> Vector3:
 				var a := TAU * k / 8 + 0.32
 				var o := Vector2(cos(a), sin(a))
 				o *= (City.BLOCK * 0.5 + 1.6) / maxf(absf(o.x), absf(o.y))
+				if not City.built(i, j):
+					continue
 				var p := Vector2(i * City.CELL, j * City.CELL) + o
 				var d := p.distance_to(c)
 				if d < dmin or d > dmax or p.distance_to(now) < 12.0:
@@ -330,11 +388,15 @@ func _cover(e: Dictionary, dmin: float, dmax: float, clock: float) -> Vector3:
 					var ang := atan2(-(p.x - c.x), -(p.y - c.y))
 					s += absf(angle_difference(ang, back + clock - PI)) * 9.0
 				for q in enemies.values():
-					if q.id != e.id and q.type == CREATURE and q.goal.distance_squared_to(Vector3(p.x, 0, p.y)) < 9.0:
+					if q.id != e.id and q.type == CREATURE and _flat(q.goal).distance_squared_to(p) < 9.0:
 						s += 15.0
 				if s < score:
 					score = s
-					best = Vector3(p.x, 0, p.y)
+					best = City.at(p.x, p.y)
+	if score == INF:
+		# nothing to hide behind: get away from the guns
+		var off := (_flat(e.pos) - now).normalized() * (dmin + dmax) * 0.5
+		best = City.at(clampf(now.x + off.x, -135, 135), clampf(now.y + off.y, -620, 55))
 	return best
 
 
@@ -360,8 +422,9 @@ func _creature(id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 		DEAD, THROWN:
 			e.vel.y -= 16.0 * dt
 			e.pos += e.vel * dt
-			if e.pos.y <= 0.0:
-				e.pos.y = 0.0
+			var gy := City.ground(e.pos.x, e.pos.z)
+			if e.pos.y <= gy:
+				e.pos.y = gy
 				e.vel = Vector3.ZERO
 			if e.state == THROWN and e.t > 2.2:
 				e.state = RUN
@@ -371,7 +434,7 @@ func _creature(id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 			return
 		LEAP:
 			var f: float = clampf(e.t / 0.65, 0.0, 1.0)
-			var target: Vector3 = tpos + Basis(Vector3.UP, game.tank_yaw) * SLOTS[e.slot]
+			var target: Vector3 = game.hull_xf() * SLOTS[e.slot]
 			e.pos = e.from.lerp(target, f) + Vector3(0, sin(f * PI) * 2.6, 0)
 			if f >= 1.0:
 				e.state = CLING
@@ -411,7 +474,7 @@ func _creature(id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 		else:
 			# flankers circle outside the gun's arc, then come straight in
 			var facing := _gun_facing(e.pos)
-			if facing > 0.55 and d > 9.0:
+			if facing > 0.55 and d > 9.0 and d < 26.0 and id % 2 == 0:
 				var s := signf(dir.cross(_fwd(game.tank_yaw + game.turret_yaw)).y)
 				if s == 0.0:
 					s = 1.0
@@ -426,6 +489,12 @@ func _creature(id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 			speed = 8.4
 	elif phase == "retreat":
 		speed = 8.0
+	elif phase == "advance":
+		speed = 6.4 + 0.5 * sin(id * 2.3)
+		if e.kind == HOWLER and e.cool < 0.0 and d < 110.0:
+			_howl(e)
+	elif phase == "camp":
+		speed = 1.7
 	else:
 		# stalking: freeze in the open while the gun looks this way
 		var seen = d < 60.0 and _gun_facing(e.pos) > 0.93 and City.sees(_flat(e.pos), _flat(tpos))
@@ -440,12 +509,16 @@ func _creature(id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 			pack.lost = 0
 			stats.assault += 1
 	# arrived: crouch with the lamp hooded
-	if phase != "assault" and e.pos.distance_to(goal) < 1.2:
+	if phase == "camp" and _flat(e.pos).distance_to(_flat(goal)) < 1.2:
+		e.vel = Vector3.ZERO
+		e.state = RUN
+		return
+	if phase in ["stalk", "retreat"] and e.pos.distance_to(goal) < 1.2:
 		e.state = LURK
 		e.vel = Vector3.ZERO
 		e.yaw = lerp_angle(e.yaw, atan2(-dir.x, -dir.z), 1.0 - exp(-3.0 * dt))
 		return
-	e.state = FLEE if phase == "retreat" or scared else (RUN if phase == "assault" else LURK)
+	e.state = FLEE if phase == "retreat" or scared else (LURK if phase == "stalk" else RUN)
 	if phase == "stalk":
 		e.state = LURK if d < 60.0 else RUN
 	_walk_to(id, e, goal, speed, dt)
@@ -486,7 +559,7 @@ func _free_slot(e: Dictionary) -> int:
 	for s in SLOTS.size():
 		if s in used:
 			continue
-		var dd: float = e.pos.distance_to(game.tank_pos + Basis(Vector3.UP, game.tank_yaw) * SLOTS[s])
+		var dd: float = e.pos.distance_to(game.hull_xf() * SLOTS[s])
 		if dd < bd:
 			bd = dd
 			best = s
@@ -494,8 +567,7 @@ func _free_slot(e: Dictionary) -> int:
 
 
 func _cling(_id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
-	var basis := Basis(Vector3.UP, game.tank_yaw)
-	e.pos = game.tank_pos + basis * SLOTS[e.slot]
+	e.pos = game.hull_xf() * SLOTS[e.slot]
 	e.yaw = game.tank_yaw + (PI * 0.5 if SLOTS[e.slot].x > 0 else -PI * 0.5)
 	game.hull_damage(1.8 * dt, false, e.pos)
 	if fmod(e.t, 1.1) < dt:
@@ -586,7 +658,7 @@ func _walk_to(id: int, e: Dictionary, goal: Vector3, speed: float, dt: float) ->
 	var vel := Vector2(e.vel.x, e.vel.z).lerp(v, 1.0 - exp(-5.0 * dt))
 	var p := _push_out(here + vel * dt, 0.6)
 	e.vel = Vector3(vel.x, 0, vel.y)
-	e.pos = Vector3(p.x, 0, p.y)
+	e.pos = City.at(p.x, p.y)
 	if vel.length() > 0.4:
 		e.yaw = lerp_angle(e.yaw, atan2(-vel.x, -vel.y), 1.0 - exp(-8.0 * dt))
 
@@ -594,7 +666,8 @@ func _walk_to(id: int, e: Dictionary, goal: Vector3, speed: float, dt: float) ->
 func _push_out(p: Vector2, r: float) -> Vector2:
 	var i := clampi(roundi(p.x / City.CELL), City.IMIN, City.IMAX)
 	var j := clampi(roundi(p.y / City.CELL), City.JMIN, City.JMAX)
-	p = _push_rect(p, r, Rect2(i * City.CELL - City.BLOCK * 0.5, j * City.CELL - City.BLOCK * 0.5, City.BLOCK, City.BLOCK))
+	if City.built(i, j):
+		p = _push_rect(p, r, Rect2(i * City.CELL - City.BLOCK * 0.5, j * City.CELL - City.BLOCK * 0.5, City.BLOCK, City.BLOCK))
 	for o in _small:
 		if o.size.x < 20.0 and o.size.x > 4.0:
 			continue  # barricades are climbed over
@@ -626,16 +699,16 @@ func _turret(id: int, e: Dictionary, dt: float) -> void:
 	var tpos: Vector3 = game.tank_pos
 	var to: Vector3 = tpos - e.pos
 	var d := Vector2(to.x, to.z).length()
-	if d > 160.0:
+	if d > 230.0:
 		return
 	var want := atan2(-to.x, -to.z)
 	e.yaw = lerp_angle(e.yaw, want, 1.0 - exp(-1.5 * dt))
-	if d < 110 and e.t > 7.0 and absf(angle_difference(e.yaw, want)) < 0.08 and City.sees(_flat(e.pos + to.normalized() * 6.0), _flat(tpos)):
+	if d < 190 and e.see and e.vis > 2.0 and e.t > 7.0 + d * 0.02 and absf(angle_difference(e.yaw, want)) < 0.08:
 		e.t = rng.randf_range(-1.5, 0.0)
 		var from: Vector3 = e.pos + Vector3(0, 3.4, 0) + _fwd(e.yaw) * 4.0
 		# lead the target, but miss more the faster it moves
-		var flight: float = from.distance_to(tpos) / 55.0
-		var miss := 1.0 + absf(game.tank_speed) * 0.35
+		var flight: float = from.distance_to(tpos) / 60.0
+		var miss := 0.6 + d * 0.016 + absf(game.tank_speed) * 0.35
 		var aim: Vector3 = tpos + _fwd(game.tank_yaw) * game.tank_speed * flight + Vector3(rng.randf_range(-miss, miss), 1.5, rng.randf_range(-miss, miss))
 		var vel := (aim - from) / flight + Vector3(0, 0.5 * 9.8 * 0.4 * flight, 0)
 		spawn_shell(from, vel, 2, id)
@@ -657,7 +730,7 @@ static func beam_end(e: Dictionary, reach := 110.0) -> Vector3:
 	var s := 1.0
 	while s < reach:
 		var p := o + v * s
-		if p.y <= 0.0 or (p.y < 10.0 and City.block_at(p.x, p.z)):
+		if City.solid(p):
 			return p
 		s += 1.0
 	return o + v * reach
@@ -670,7 +743,7 @@ func _walker(id: int, e: Dictionary, dt: float) -> void:
 	var to: Vector3 = tpos - e.pos
 	to.y = 0
 	var d := to.length()
-	var clear := d < 95.0 and City.sees(_flat(e.pos), _flat(tpos))
+	var clear = d < 150.0 and e.see
 	e.cool -= dt
 	var want_yaw: float = e.ax
 	var want_pitch := -0.42
@@ -685,7 +758,7 @@ func _walker(id: int, e: Dictionary, dt: float) -> void:
 			# sweep the light over the street while strolling between crossings
 			want_yaw = e.yaw + sin(e.t * 0.55) * 1.0
 			want_pitch = -0.40 + 0.12 * sin(e.t * 0.9)
-			if e.pos.distance_to(e.goal) < 4.0 or e.path_t <= -20.0:
+			if _flat(e.pos).distance_to(_flat(e.goal)) < 4.0 or e.path_t <= -20.0:
 				e.path_t = 0.0
 				var hop := _astar.get_point_connections(_astar.get_closest_point(_flat(e.pos)))
 				var pick: Vector2 = _flat(e.pos)
@@ -696,9 +769,9 @@ func _walker(id: int, e: Dictionary, dt: float) -> void:
 					if s < bs:
 						bs = s
 						pick = q
-				e.goal = Vector3(pick.x, 0, pick.y)
+				e.goal = City.at(pick.x, pick.y)
 			_stride(e, e.goal, 3.0, dt)
-			var lit := clear and eye_dir(e).dot((tpos + Vector3(0, 1.5, 0) - eye_of(e)).normalized()) > 0.965
+			var lit = clear and eye_dir(e).dot((tpos + Vector3(0, 1.5, 0) - eye_of(e)).normalized()) > 0.965
 			if lit:
 				e.aware += dt * 1.1
 			elif clear and d < 70.0:
@@ -732,7 +805,7 @@ func _walker(id: int, e: Dictionary, dt: float) -> void:
 			# hold a firing distance; crowd the tank only to look round corners
 			if not clear:
 				_stride(e, e.seen, 4.6, dt)
-			elif d > 46.0:
+			elif d > 62.0:
 				_stride(e, tpos, 4.2, dt)
 			elif d < 20.0:
 				_stride(e, e.pos - to.normalized() * 14.0, 4.6, dt)
@@ -742,7 +815,7 @@ func _walker(id: int, e: Dictionary, dt: float) -> void:
 				e.state = W_PATROL
 				e.aware = 0.3
 				e.goal = _nearest_node(e.seen)
-			elif clear and e.cool <= 0.0 and d < 80.0 and d > 9.0:
+			elif clear and e.cool <= 0.0 and d < 96.0 and d > 9.0:
 				e.state = W_CHARGE
 				e.t = 0.0
 				game.event("toll", [e.pos])
@@ -797,7 +870,7 @@ func _walker(id: int, e: Dictionary, dt: float) -> void:
 
 func _nearest_node(p: Vector3) -> Vector3:
 	var q := _astar.get_point_position(_astar.get_closest_point(_flat(p)))
-	return Vector3(q.x, 0, q.y)
+	return City.at(q.x, q.y)
 
 
 ## The giant keeps to street centres so its legs clear the houses.
@@ -821,8 +894,9 @@ func _stride(e: Dictionary, goal: Vector3, speed: float, dt: float) -> void:
 	var p := here + vel * dt
 	var i := clampi(roundi(p.x / City.CELL), City.IMIN, City.IMAX)
 	var j := clampi(roundi(p.y / City.CELL), City.JMIN, City.JMAX)
-	p = _push_rect(p, 2.8, Rect2(i * City.CELL - City.BLOCK * 0.5, j * City.CELL - City.BLOCK * 0.5, City.BLOCK, City.BLOCK))
-	e.pos = Vector3(p.x, 0, p.y)
+	if City.built(i, j):
+		p = _push_rect(p, 2.8, Rect2(i * City.CELL - City.BLOCK * 0.5, j * City.CELL - City.BLOCK * 0.5, City.BLOCK, City.BLOCK))
+	e.pos = City.at(p.x, p.y)
 	e.yaw = lerp_angle(e.yaw, atan2(-vel.x, -vel.y), 1.0 - exp(-0.6 * dt))
 
 
@@ -867,7 +941,7 @@ func kill(id: int, impulse := Vector3.ZERO) -> void:
 
 # ========================================================== machine gun
 ## Call every frame while the trigger is held. Returns true when a round left.
-func fire_mg(from: Vector3, dir: Vector3) -> bool:
+func fire_mg(from: Vector3, dir: Vector3, dmg := 1.0) -> bool:
 	if _mg_t > 0.0 or mg_jam or mg_ammo <= 0:
 		return false
 	_mg_t = 1.0 / MG_RATE
@@ -877,12 +951,12 @@ func fire_mg(from: Vector3, dir: Vector3) -> bool:
 	if mg_heat >= 1.0:
 		mg_jam = true
 		game.event("mg_jam", [])
-	_mg_round(from, dir, 0.006 + mg_heat * 0.012, 0)
+	_mg_round(from, dir, 0.004 + mg_heat * 0.009, 0, dmg)
 	return true
 
 
 ## The same, for the gun in the front plate.
-func fire_bow(from: Vector3, dir: Vector3) -> bool:
+func fire_bow(from: Vector3, dir: Vector3, dmg := 1.0) -> bool:
 	if _bow_t > 0.0 or bow_jam or bow_ammo <= 0:
 		return false
 	_bow_t = 1.0 / BOW_RATE
@@ -892,12 +966,12 @@ func fire_bow(from: Vector3, dir: Vector3) -> bool:
 	if bow_heat >= 1.0:
 		bow_jam = true
 		game.event("bow_jam", [])
-	_mg_round(from, dir, 0.007 + bow_heat * 0.012, 1)
+	_mg_round(from, dir, 0.005 + bow_heat * 0.009, 1, dmg)
 	return true
 
 
 ## The captain's carbine, from the open hatch.
-func fire_rifle(from: Vector3, dir: Vector3) -> bool:
+func fire_rifle(from: Vector3, dir: Vector3, dmg := 2.0) -> bool:
 	if _rifle_t > 0.0 or clip_t > 0.0:
 		return false
 	if clip <= 0:
@@ -907,17 +981,17 @@ func fire_rifle(from: Vector3, dir: Vector3) -> bool:
 	_rifle_t = 0.27
 	clip -= 1
 	noise = maxf(noise, 0.4)
-	_mg_round(from, dir, 0.004, 2, 2.0)
+	_mg_round(from, dir, 0.003, 2, dmg)
 	return true
 
 
 func _mg_round(from: Vector3, dir: Vector3, sp: float, gun: int, dmg := 1.0) -> void:
 	dir = (dir + Vector3(rng.randf_range(-sp, sp), rng.randf_range(-sp, sp), rng.randf_range(-sp, sp))).normalized()
-	var reach := 140.0
+	var reach := 280.0
 	var s := 2.0
 	while s < reach:
 		var p := from + dir * s
-		if p.y <= 0.0 or (p.y < 12.0 and City.block_at(p.x, p.z)):
+		if City.solid(p):
 			break
 		s += 1.5
 	reach = s
@@ -930,18 +1004,19 @@ func _mg_round(from: Vector3, dir: Vector3, sp: float, gun: int, dmg := 1.0) -> 
 		var c: Vector3 = e.pos + Vector3(0, 0.95, 0)
 		var r := 0.85
 		if e.type == TURRET:
-			c.y = 2.8
+			c.y = e.pos.y + 2.8
 			r = 1.6
 		elif e.type == WALKER:
 			c = eye_of(e)
 			r = 1.1
 		var along := (c - from).dot(dir)
+		r += maxf(along - 25.0, 0.0) * 0.006  # a kind hand at long range
 		if along > 0.5 and along < reach and (from + dir * along).distance_to(c) < r:
 			hit = id
 			hs = e.type
 			reach = along
 	var end := from + dir * reach
-	_suppress_pos = Vector3(end.x, 0, end.z)
+	_suppress_pos = end
 	_suppress_t = 0.7
 	var what := 0
 	if hit != 0:
@@ -949,14 +1024,14 @@ func _mg_round(from: Vector3, dir: Vector3, sp: float, gun: int, dmg := 1.0) -> 
 		what = 1 if hs == CREATURE else 2
 		if hs == CREATURE:
 			e.hp -= dmg * (1.35 if marked.has(hit) else 1.0)
-			e.stun = 0.35
+			e.stun = 0.35 if dmg >= 1.0 else 0.1
 			game.event("hurt", [hit, dir, 1.0])
 			if e.kind == SAPPER:
 				_detonate(hit, e)
 			elif e.hp <= 0.0:
 				kill(hit, dir * 5.0 + Vector3(0, 2.5, 0))
 		elif hs == WALKER:
-			_hurt(hit, e, 0.05)
+			_hurt(hit, e, 0.05 * dmg)
 	game.event("mg", [end, what, gun])
 
 
@@ -1004,7 +1079,7 @@ func _update_shells(dt: float, authoritative: bool) -> void:
 			if authoritative and _shell_hits(s):
 				hit = true
 				break
-			if s.pos.y < 0.0 or s.age > 6.0:
+			if s.pos.y < City.ground(s.pos.x, s.pos.z) or s.age > 6.0:
 				hit = true
 				if authoritative:
 					explode(s.pos, s.kind)
@@ -1042,7 +1117,7 @@ func _shell_hits(s: Dictionary) -> bool:
 					explode(p, s.kind)
 					return true
 				continue
-			var r := 1.4 if e.type == CREATURE else 2.6
+			var r := 1.7 if e.type == CREATURE else 2.9
 			var c: Vector3 = e.pos + Vector3(0, 1.0 if e.type == CREATURE else 2.5, 0)
 			if p.distance_to(c) < r:
 				if e.type == TURRET:
@@ -1056,12 +1131,13 @@ func _shell_hits(s: Dictionary) -> bool:
 					kill(id, s.vel.normalized() * 10 + Vector3(0, 5, 0))
 				explode(p, s.kind)
 				return true
-	if p.y < 12.0 and City.block_at(p.x, p.z):
+	var gy := City.ground(p.x, p.z)
+	if p.y > gy and City.solid(p):
 		explode(p, s.kind)
 		return true
-	if p.y < 2.5:
+	if p.y < gy + 2.2:
 		for r in _small:
-			if r.has_point(_flat(p)):
+			if r.size.x > 2.0 and r.has_point(_flat(p)):
 				explode(p, s.kind)
 				return true
 	return false
@@ -1087,7 +1163,7 @@ func _walker_hit(e: Dictionary, p: Vector3, kind: int) -> float:
 func explode(p: Vector3, kind: int) -> void:
 	# kind 0 AP, 1 HE, 2 enemy shell into ground, 3 enemy shell on hull
 	if kind == 1:
-		_blast(p, 7.0)
+		_blast(p, 8.5)
 		if p.distance_to(game.tank_pos) < 7.0:
 			game.hull_damage(8.0, true, p)
 	game.event("boom", [p, kind])
@@ -1303,7 +1379,10 @@ func _draw_creature(id: int, e: Dictionary, v: Node3D, dt: float) -> void:
 	for i in 4:
 		limbs[i].rotation.x = lerpf(limbs[i].rotation.x, pose[i], k)
 	lamp.light_energy = lerpf(lamp.light_energy, light, k)
-	halo.scale = Vector3.ONE * maxf(lamp.light_energy / 0.9, 0.01)
+	# a lamp is what gives them away across a valley
+	var far := clampf(v.position.distance_to(game.tank_pos) / 38.0, 1.0, 4.5)
+	halo.scale = Vector3.ONE * maxf(lamp.light_energy / 0.9 * far, 0.01)
+	lamp.visible = far < 3.0
 
 
 func _draw_turret(e: Dictionary, v: Node3D, dt: float) -> void:

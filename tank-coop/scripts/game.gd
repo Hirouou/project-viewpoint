@@ -121,7 +121,7 @@ func setup(story_: Dictionary, idx: int, save_: Dictionary, view_: Array, optic_
 	optic = optic_
 	Look.make_sun(self)
 	Look.set_mood(self, data.look)
-	city = City.new(int(data.seed))
+	city = City.new(int(data.seed), idx)
 	city.build(self)
 	inner = TankInt.new()
 	add_child(inner)
@@ -193,6 +193,9 @@ func route(to: Vector2) -> PackedVector2Array:
 	var r := _grid.get_point_path(first, _grid.get_closest_point(to))
 	if r.is_empty() or r[-1].distance_to(to) > 1.0:
 		r.append(to)
+	# over open ground, straight across
+	while r.size() > 1 and here.distance_to(r[1]) < 160.0 and open_line(here, r[1]):
+		r.remove_at(0)
 	return r
 
 
@@ -399,6 +402,9 @@ func _talk_about(what: String, a: Array) -> void:
 			var to: Vector3 = a[0] - tank_pos
 			var ang := angle_difference(tank_yaw, atan2(-to.x, -to.z))
 			bark("front" if absf(ang) < 0.8 else ("rear" if absf(ang) > 2.4 else ("left" if ang > 0 else "right")), 1.0, 7.0, true)
+		"contact":
+			var far: float = a[0].distance_to(tank_pos)
+			bark("far" if far > 70.0 else "front", 1.0, 12.0, true)
 		"cling":
 			bark("cling", 1.0, 12.0, true)
 		"enemy_die":
@@ -675,7 +681,7 @@ func spot() -> void:
 		if e.state == Combat.DEAD or combat.marked.has(id):
 			continue
 		var c := Combat.eye_of(e) if e.type == Combat.WALKER else e.pos as Vector3 + Vector3(0, 1.4, 0)
-		if c.distance_to(o) > 190.0 or not City.sees(Vector2(o.x, o.z), Vector2(e.pos.x, e.pos.z)):
+		if c.distance_to(o) > 260.0 or not Combat.in_sight(e, tank_pos):
 			continue
 		var ang := d.angle_to(c - o)
 		if ang < ba:
@@ -849,7 +855,7 @@ func host_step(dt: float) -> void:
 	crew.update(dt)
 	_drive(dt)
 	turret_yaw = wrapf(turret_yaw + signf(in_trav) * pow(absf(in_trav), 1.6) * (1.0 if ati_gun == 1 else 0.68) * dt, -PI, PI)
-	gun_pitch = clampf(gun_pitch + signf(in_elev) * pow(absf(in_elev), 1.6) * 0.34 * dt, -0.12, 0.42)
+	gun_pitch = clampf(gun_pitch + signf(in_elev) * pow(absf(in_elev), 1.6) * 0.34 * dt, -0.2, 0.42)
 	_place_ext(dt)
 	_guns(dt)
 	# steam
@@ -874,6 +880,45 @@ func host_step(dt: float) -> void:
 		event("down", [])
 
 
+## The stand-ins hold back when a player has a gun of their own.
+func _hand(p: String) -> float:
+	if manned(p):
+		return 1.0
+	return 0.4 if armed() else 0.8
+
+
+## Is any player behind a gun?
+func armed() -> bool:
+	return soft or manned("ati") or manned("fog") or manned("cap") and cap_mode == 1
+
+
+func hull_xf() -> Transform3D:
+	return Transform3D(Basis.from_euler(Vector3(_tilt.x, tank_yaw, _tilt.y)), tank_pos)
+
+
+## Settle the hull on the slope under its tracks.
+func _settle(dt: float) -> void:
+	var f := Vector2(-sin(tank_yaw), -cos(tank_yaw))
+	var r := Vector2(-f.y, f.x)
+	var o := Vector2(tank_pos.x, tank_pos.z)
+	var hf := City.ground(o.x + f.x * 2.4, o.y + f.y * 2.4)
+	var hb := City.ground(o.x - f.x * 2.4, o.y - f.y * 2.4)
+	var hl := City.ground(o.x - r.x * 1.5, o.y - r.y * 1.5)
+	var hr := City.ground(o.x + r.x * 1.5, o.y + r.y * 1.5)
+	var want := Vector2(atan2(hf - hb, 4.8), atan2(hr - hl, 3.0))
+	var y := maxf(City.ground(o.x, o.y), (hf + hb + hl + hr) * 0.25)
+	if dt <= 0.0 or absf(y - tank_pos.y) > 2.0:
+		_tilt = want
+		tank_pos.y = y
+	else:
+		_tilt = _tilt.lerp(want, 1.0 - exp(-6.0 * dt))
+		tank_pos.y = lerpf(tank_pos.y, y, 1.0 - exp(-14.0 * dt))
+
+var _tilt := Vector2.ZERO
+var demo := false  # tests: the crew plays the player's gun, for filming
+var soft := false  # tests: behave as if a player held a gun
+
+
 func _guns(dt: float) -> void:
 	rally_t -= dt
 	rally_cd -= dt
@@ -881,15 +926,15 @@ func _guns(dt: float) -> void:
 	if mg_hold and ati_gun == 1:
 		var m: Vector3 = ext.mg_muzzle.global_position
 		var c: Transform3D = ext.cam_mg.global_transform
-		combat.fire_mg(m, (c.origin - c.basis.z * 50.0 - m).normalized())
+		combat.fire_mg(m, (c.origin - c.basis.z * 90.0 - m).normalized(), _hand("ati"))
 	if bow_hold:
 		var m: Vector3 = ext.bow_muzzle.global_position
 		var c: Transform3D = ext.cam_bow.global_transform
-		combat.fire_bow(m, (c.origin - c.basis.z * 40.0 - m).normalized())
+		combat.fire_bow(m, (c.origin - c.basis.z * 70.0 - m).normalized(), _hand("fog"))
 	if cap_fire and cap_mode == 1:
 		var c: Transform3D = ext.cam_hatch.global_transform
 		# from the eye, so that something right on the armour can be hit
-		combat.fire_rifle(c.origin, -c.basis.z)
+		combat.fire_rifle(c.origin, -c.basis.z, 2.0 * _hand("cap"))
 	# the gunner feeds the cannon himself, breech at his elbow
 	if breech == 0:
 		load_t += dt * (1.7 if rally_t > 0.0 else 1.0) * (0.75 if ati_gun == 1 else 1.0)
@@ -914,6 +959,8 @@ func _drive(dt: float) -> void:
 	var want := (input_l + input_r) * 0.5 * 5.2 * power
 	if want < 0.0:
 		want *= 0.7
+	# she labours uphill and runs away downhill
+	want *= clampf(1.0 - _tilt.x * signf(want) * 1.3, 0.55, 1.35)
 	tank_speed = move_toward(tank_speed, want, (2.2 if absf(want) > absf(tank_speed) else 4.0) * dt)
 	yaw_rate = lerpf(yaw_rate, clampf((input_r - input_l) * 0.42, -0.62, 0.62) * power, 1.0 - exp(-4.0 * dt))
 	tank_yaw = wrapf(tank_yaw + yaw_rate * dt, -PI, PI)
@@ -928,7 +975,7 @@ func _drive(dt: float) -> void:
 		shake = maxf(shake, 0.3)
 		if manned("mot"):
 			bark("stuck", 0.6, 25.0)
-	tank_pos = Vector3(q.x, 0, q.y)
+	tank_pos = Vector3(q.x, tank_pos.y, q.y)
 
 
 ## Notice slow changes worth talking about.
@@ -973,7 +1020,7 @@ func _pack_state() -> Array:
 func _snap(a: Array, foes: Array) -> void:
 	if state == "load" or state == "cut":
 		return
-	var p := Vector3(a[0], 0, a[1])
+	var p := Vector3(a[0], tank_pos.y, a[1])
 	tank_pos = p if tank_pos.distance_to(p) > 6.0 else tank_pos.lerp(p, 0.35)
 	tank_yaw = lerp_angle(tank_yaw, a[2], 0.35)
 	tank_speed = a[3]
@@ -1023,8 +1070,9 @@ func _snap(a: Array, foes: Array) -> void:
 # ============================================================ presentation
 func _place_ext(dt: float) -> void:
 	var rough := clampf(absf(tank_speed) / 5.0, 0.0, 1.0)
+	_settle(dt)
 	ext.position = tank_pos + Vector3(0, 0.03 * sin(_t * 9.0) * rough, 0)
-	ext.rotation = Vector3(0.010 * sin(_t * 5.3) * rough, tank_yaw, 0.012 * sin(_t * 4.1) * rough)
+	ext.rotation = Vector3(_tilt.x + 0.010 * sin(_t * 5.3) * rough, tank_yaw, _tilt.y + 0.012 * sin(_t * 4.1) * rough)
 	ext.animate(tank_speed, yaw_rate, turret_yaw, gun_pitch, peri_yaw - tank_yaw - turret_yaw, absf(input_l + input_r) * 0.5, dt, peri_pitch)
 	ext.bow.rotation.x = bow_pitch
 	ext.hatch(cap_mode, my_post == "cap" and state != "cut", dt)
@@ -1290,7 +1338,7 @@ func _range_ahead() -> float:
 	var s := 3.0
 	while s < 300.0:
 		var p := o + d * s
-		if p.y <= 0.0 or p.y < 12.0 and City.block_at(p.x, p.z):
+		if City.solid(p):
 			return s
 		for e in combat.enemies.values():
 			if e.state != Combat.DEAD and p.distance_to(e.pos + Vector3(0, 13.0 if e.type == Combat.WALKER else 1.2, 0)) < 2.5:
@@ -1347,25 +1395,25 @@ func _next_shot() -> void:
 	combat.clear_all()
 	tank_yaw = 0.0
 	tank_speed = 0.0
-	tank_pos = Vector3(18, 0, 8)
+	tank_pos = City.at(18, 30)
 	input_l = 0.0
 	input_r = 0.0
 	match shots[shot][0]:
 		"giant":
-			var id := combat.spawn_walker(Vector3(18, 0, -62 + 12 * (shot % 2)))
+			var id := combat.spawn_walker(City.at(18, -62 + 12 * (shot % 2)))
 			combat.enemies[id].yaw = PI
 			combat.enemies[id].ax = PI
-			tank_pos = Vector3(18, 0, 60)
+			tank_pos = City.at(18, 66)
 		"creatures":
 			for i in 5:
-				var id := combat._add(Combat.CREATURE, Vector3(15.5 + (i * 2.3 if i < 3 else i * 1.1), 0, -14 - i * 3.4), PI, [0, 0, 2, 0, 1][i])
+				var id := combat._add(Combat.CREATURE, City.at(15.5 + (i * 2.3 if i < 3 else i * 1.1), -14 - i * 3.4), PI, [0, 0, 2, 0, 1][i])
 				combat.enemies[id].state = Combat.RUN
-			tank_pos = Vector3(18, 0, 60)
+			tank_pos = City.at(18, 66)
 		"gun":
-			combat._add(Combat.TURRET, Vector3(20.5, 0, -14), PI)
-			tank_pos = Vector3(18, 0, 60)
+			combat._add(Combat.TURRET, City.at(20.5, -14), PI)
+			tank_pos = City.at(18, 66)
 		"street":
-			tank_pos = Vector3(18, 0, 60)
+			tank_pos = City.at(18, 66)
 	_place_ext(0.0)
 
 
@@ -1383,37 +1431,38 @@ func _run_cut(dt: float) -> void:
 	var x := -1.0 if shot % 2 else 1.0
 	match s[0]:
 		"street":
-			cam.position = Vector3(18 + 2.6 * x, lerpf(1.5, 2.6, f), lerpf(16, 5, f))
-			cam.look_at(Vector3(18 - 1.5 * x, lerpf(4.5, 7.5, f), -40))
+			cam.position = City.at(18 + 2.6 * x, lerpf(46, 36, f), lerpf(1.7, 3.4, f))
+			cam.look_at(City.at(18 - 14 * x, -150, lerpf(12.0, 7.0, f)))
 			cam.fov = 58
 		"giant":
 			for e in combat.enemies.values():
 				e.vel = Vector3(0, 0, 3.0)
-				e.pos.z += 3.0 * dt
+				e.pos = City.at(e.pos.x, e.pos.z + 3.0 * dt)
 				e.ax = PI + 0.5 * sin(shot_t * 0.9)
 				e.ay = -0.35
-				cam.position = Vector3(18 + 4.4 * x, 1.3, -12)
-				cam.look_at(Vector3(e.pos.x, lerpf(7.0, 11.0, f), e.pos.z))
+				cam.position = City.at(18 + 4.4 * x, -12, 1.5)
+				cam.look_at(Vector3(e.pos.x, e.pos.y + lerpf(7.0, 11.0, f), e.pos.z))
 			cam.fov = 62
 		"creatures":
 			for e in combat.enemies.values():
 				e.vel = Vector3(0, 0, 4.4)
-				e.pos.z += 4.4 * dt
-			cam.position = Vector3(18 + 3.2 * x, 0.8, lerpf(2, 6, f))
-			cam.look_at(Vector3(18, 1.4, -8))
+				e.pos = City.at(e.pos.x, e.pos.z + 4.4 * dt)
+			cam.position = City.at(18 + 3.2 * x, lerpf(2, 6, f), 1.0)
+			cam.look_at(City.at(18, -8, 1.4))
 			cam.fov = 55
 		"gun":
 			for e in combat.enemies.values():
 				e.yaw = PI + 0.5 * sin(shot_t * 0.5)
-			cam.position = Vector3(18 - 2.0 * x, 1.2, lerpf(-3.5, -5.5, f))
-			cam.look_at(Vector3(20.5, 3.0, -14))
+			cam.position = City.at(18 - 2.0 * x, lerpf(-3.5, -5.5, f), 1.2)
+			cam.look_at(City.at(20.5, -14, 3.0))
 			cam.fov = 58
 		"tank":
 			tank_speed = 2.6
 			input_l = 0.6
 			input_r = 0.6
 			tank_pos.z -= tank_speed * dt
-			cam.position = tank_pos + Vector3(lerpf(4.8, 3.4, f) * x, lerpf(1.0, 2.0, f), -7.6)
+			_settle(dt)
+			cam.position = City.at(tank_pos.x + lerpf(4.8, 3.4, f) * x, tank_pos.z - 7.6, lerpf(1.0, 2.0, f))
 			cam.look_at(tank_pos + Vector3(0, 1.9, 0))
 			cam.fov = 54
 		"crew":
@@ -1465,11 +1514,12 @@ func _end_cut() -> void:
 		state = "done"
 		over.emit(true)
 		return
-	tank_pos = City.START
+	tank_pos = City.at(City.START.x, City.START.z)
 	tank_yaw = 0.0
 	tank_speed = 0.0
 	input_l = 0.0
 	input_r = 0.0
+	gun_pitch = -0.05
 	state = "play"
 	title_t = 0.0
 	checkpoint()

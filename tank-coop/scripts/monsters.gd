@@ -373,7 +373,7 @@ static func pose_walker(root: Node3D, vel: Vector3, dt: float, collapse: float) 
 		var a := TAU * i / 3 + PI / 2
 		var out := Vector3(cos(a), 0, sin(a))
 		var want: Vector3 = xf * (out * 6.6)
-		want.y = 0.0
+		want.y = City.ground(want.x, want.z)
 		if l.pos == Vector3.INF or l.pos.distance_to(want) > 25.0:
 			l.pos = want
 			l.t = 1.0
@@ -389,13 +389,13 @@ static func pose_walker(root: Node3D, vel: Vector3, dt: float, collapse: float) 
 				if o != l and o.t >= 1.0:
 					var oi := legs.find(o)
 					var ow: Vector3 = xf * (Vector3(cos(TAU * oi / 3 + PI / 2), 0, sin(TAU * oi / 3 + PI / 2)) * 6.6)
-					ow.y = 0
+					ow.y = City.ground(ow.x, ow.z)
 					if o.pos.distance_to(ow) > l.pos.distance_to(want) + 0.1:
 						far = false
 			if far:
 				l.from = l.pos
 				l.to = want + vel * 1.0
-				l.to.y = 0.0
+				l.to.y = City.ground(l.to.x, l.to.z)
 				l.t = 0.0
 				stepping = true
 		var hip: Vector3 = body.transform * (out * 2.75)

@@ -29,6 +29,11 @@ void fragment() {
 	if (l < 16) {
 		vec3 q = vec3(UV, float(l));
 		t = texture(tex, q);
+		if (l == 5 || l == 15) {
+			// open ground: let the grain melt away before it turns to moire
+			float w = length(fwidth(UV));
+			t = mix(t, textureLod(tex, q, 9.0), 0.45 + 0.5 * smoothstep(0.002, 0.014, w));
+		}
 		// bump from the height stored in alpha
 		vec3 p1 = dFdx(VERTEX);
 		vec3 p2 = dFdy(VERTEX);

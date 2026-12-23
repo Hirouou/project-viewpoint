@@ -11,6 +11,8 @@ var spoken := {}  # story steps already heard; not repeated after a retry
 var mine := []  # enemies the script put on the map
 var ambient := 0.0
 var _amb_t := 12.0
+var reserve := 0  # more of them, over the next rise
+var _reserve_t := 0.0
 var _wave_t := 0.0
 var _idle_t := 40.0
 var _chat := 0
@@ -30,6 +32,7 @@ func restart() -> void:
 	i = saved
 	t = 0.0
 	mine.clear()
+	reserve = 0
 	goal = Vector2.INF
 	hold_left = 0.0
 	ambient = 0.0
@@ -65,6 +68,8 @@ func _threats(r: float) -> int:
 func _pack(n: int, dmin: float, dmax: float, rush: bool) -> void:
 	var c: Combat = g.combat
 	var p := c._spawn_point(dmin, dmax)
+	if not rush and c._is_open(g.tank_pos):
+		p = c._spawn_point(105.0, 185.0)
 	if p == Vector3.INF:
 		p = c._spawn_point(dmin, dmax + 60.0)
 	if p == Vector3.INF:
@@ -115,14 +120,20 @@ func _run(s: Array, dt: float) -> bool:
 			return false
 		"pack":
 			_pack(int(s[1]), 50.0, 95.0, false)
+			if c._is_open(g.tank_pos):
+				reserve += maxi(3, int(s[1]) - 1)
 		"near":
 			_pack(int(s[1]), 28.0, 60.0, true)
+		"camp":
+			var p := _node(s)
+			mine.append_array(c.packs[c.spawn_pack(City.at(p.x, p.y), int(s[3]), "camp")].ids)
+			reserve += 3
 		"gun":
 			var p := _node(s)
-			mine.append(c._add(Combat.TURRET, Vector3(p.x + 4.0, 0, p.y - 4.0), PI))
+			mine.append(c._add(Combat.TURRET, City.at(p.x + 4.0, p.y - 4.0), PI))
 		"giant":
 			var p := _node(s)
-			mine.append(c.spawn_walker(Vector3(p.x, 0, p.y)))
+			mine.append(c.spawn_walker(City.at(p.x, p.y)))
 		"toll":
 			for id in mine:
 				if c.enemies.has(id) and c.enemies[id].type == Combat.WALKER:
@@ -161,6 +172,15 @@ func _run(s: Array, dt: float) -> bool:
 func _clear(dt: float) -> bool:
 	var c: Combat = g.combat
 	var left := _alive()
+	# just when it looks quiet, the next lot comes over the hill
+	if reserve > 0 and left <= 1:
+		_reserve_t += dt
+		if _reserve_t > 5.0:
+			_reserve_t = 0.0
+			var n := mini(reserve, 6)
+			reserve -= n
+			_pack(n, 60.0, 110.0, false)
+		return false
 	if left == 0:
 		mine.clear()
 		goal = Vector2.INF
@@ -175,11 +195,12 @@ func _clear(dt: float) -> bool:
 		if e.is_empty() or e.state == Combat.DEAD:
 			continue
 		var d: float = e.pos.distance_to(g.tank_pos)
-		if e.type != Combat.CREATURE and d < bd:
+		var camp: bool = e.type == Combat.CREATURE and c.packs.has(e.pack) and c.packs[e.pack].phase == "camp"
+		if (e.type != Combat.CREATURE or camp) and d < bd:
 			bd = d
 			goal = Vector2(e.pos.x, e.pos.z)
 		# stragglers that lost their nerve slip away
-		if e.type == Combat.CREATURE and t > 50.0 and d > 45.0 and left <= 2:
+		if e.type == Combat.CREATURE and not camp and t > 50.0 and d > 45.0 and left <= 2:
 			c.enemies.erase(id)
 		elif e.type == Combat.CREATURE and t > 25.0 and c.packs.has(e.pack) and c.packs[e.pack].phase == "stalk":
 			c.packs[e.pack].t = maxf(c.packs[e.pack].t, 19.0)
@@ -217,10 +238,10 @@ func _ambient(dt: float) -> void:
 		if _amb_t <= 0.0:
 			_amb_t = 38.0
 			if _threats(130.0) < 3:
-				var p: Vector3 = g.combat._spawn_point(55.0, 95.0)
+				var p: Vector3 = g.combat._spawn_point(90.0 if g.combat._is_open(g.tank_pos) else 55.0, 170.0)
 				if p != Vector3.INF:
 					g.combat.spawn_pack(p, 3 + int(ambient * 3.0))
-	if _threats(70.0) > 0 or not g.voice.quiet() or hold_left > 0.0:
+	if _threats(120.0) > 0 or not g.voice.quiet() or hold_left > 0.0:
 		_idle_t = maxf(_idle_t, 14.0)
 		return
 	_idle_t -= dt
