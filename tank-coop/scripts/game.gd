@@ -9,12 +9,13 @@ const SHELL_V := 95.0
 const POSTS := ["mot", "ati", "cap", "fog"]
 const SEAT := {"mot": "driver", "ati": "gunner", "cap": "commander", "fog": "bow"}
 const EYE_CTL := {"mot": "visor", "ati": "scope", "cap": "periscope", "fog": "bow_mg"}
-const LOAD_TIME := 4.2
+const LOAD_AT := Vector3(0.95, 0.0, 1.30)  # behind the breech, rack at the right hand
+const LOAD_EYE := Vector3(0.82, 1.62, 1.50)
 const RALLY := 15.0
 const RALLY_WAIT := 50.0
 const STAND := {"mot": TankInt.SEATS.driver.pos, "ati": TankInt.SEATS.gunner.pos, "cap": TankInt.SEATS.commander.pos, "fog": TankInt.SEATS.bow.pos}
 ## Where the close-up camera sits for each post.
-const FACE := {"mot": Vector3(-0.86, 1.36, -2.78), "ati": Vector3(1.74, 2.06, -0.74), "cap": Vector3(-0.74, 2.70, 1.16), "fog": Vector3(1.98, 1.38, -2.74)}
+const FACE := {"mot": Vector3(-0.86, 1.36, -2.78), "ati": Vector3(1.74, 2.06, -0.74), "cap": Vector3(-0.74, 2.70, 1.16), "fog": Vector3(0.88, 1.36, -2.76)}
 
 var story: Dictionary
 var data: Dictionary
@@ -22,6 +23,7 @@ var save_data: Dictionary
 var view: Array
 var city: City
 var combat: Combat
+var war: War
 var ext: TankExt
 var inner: TankInt
 var cam: Camera3D
@@ -57,7 +59,13 @@ var mg_hold := false  # the gun on top of the cannon
 var bow_hold := false
 var bow_pitch := 0.0  # the bow gun only tips; the driver turns it
 var ati_gun := 0  # the gunner's eye: 0 cannon, 1 machine gun
-var load_t := 0.0  # how far the next round has got
+# Ana leaves her gun and loads the cannon by hand: rack, breech, block
+var fog_up := false
+var arm_shell := 0  # what she is carrying
+var chamber := 0  # rammed home, breech still open
+var load_busy := 0.0
+var line := -1.0  # how the held position stands, while there is one
+var line_fell := false
 var cap_mode := 0  # 0 periscope, 1 out with the carbine, 2 out with binoculars
 var cap_fire := false
 var cap_wound := 0.0  # seconds before the captain can go out again
@@ -145,6 +153,17 @@ func setup(story_: Dictionary, idx: int, save_: Dictionary, view_: Array, optic_
 	combat.ambient_guns = false
 	combat.spawn_enabled = false
 	combat.setup(self, city)
+	war = War.new()
+	war.name = "War"
+	add_child(war)
+	war.setup(self)
+	var spot := City.START
+	for s in data.steps:
+		if s[0] == "go":
+			var q := City.node_pos(int(s[1]), int(s[2]))
+			spot = Vector3(q.x, 0, q.y)
+		elif s[0] == "hold" and float(s[1]) >= 60.0:
+			WarModels.fort(self, Vector2(spot.x, spot.z))
 	voice = Voice.new()
 	add_child(voice)
 	voice.set_process(false)
@@ -285,12 +304,37 @@ func _on_event(what: String, a: Array) -> void:
 		"loaded":
 			Sfx.play("breech", 0.9)
 			breech = a[0]
+			chamber = 0
+		"loader":
+			# up from the bow gun, or back to it
+			fog_up = a[0]
+			Sfx.play("lever", 0.5)
+			if my_post == "fog":
+				lean = 0.0
+				eye_in = not fog_up
+				if fog_up:
+					_look_at_work()
+				else:
+					look_yaw = 0.0
+					look_pitch = 0.0
+		"armful":
+			arm_shell = a[0]
+			Sfx.play("shell_load", 0.5, 1.3)
+			_look_at_work()
+		"ram":
+			chamber = a[0]
+			arm_shell = 0
+			Sfx.play("shell_load", 0.9)
+			inner.breech_shell.position.z = 0.95
+			inner.breech_shell.create_tween().tween_property(inner.breech_shell, "position:z", 0.35, 0.28)
+			_look_at_work()
 		"coal":
 			Sfx.play("shovel", 0.8)
 		"fixed":
 			Sfx.play("wrench", 0.8)
 		"down":
 			state = "down"
+			line_fell = a.size() > 0
 			_down_t = 0.0
 			Sfx.play("lose", 0.9)
 			Sfx.play("explosion", 1.0)
@@ -299,6 +343,7 @@ func _on_event(what: String, a: Array) -> void:
 		"retry":
 			state = "play"
 			combat.clear_all()
+			war.clear()
 			for w in _wounds:
 				w.queue_free()
 			_wounds.clear()
@@ -311,7 +356,10 @@ func _on_event(what: String, a: Array) -> void:
 				title_t = 0.0
 				get_tree().create_timer(4.0).timeout.connect(func(): over.emit(true))
 		_:
+			war.on_event(what, a)
 			combat.on_event(what, a)
+			if what == "shell" and a[2] == 4:
+				war.recoil(a[0])
 			_react(what, a)
 			if what == "boom" and _shell_fate == 1 and a[1] < 2:
 				_shell_fate = 2
@@ -430,10 +478,26 @@ func _talk_about(what: String, a: Array) -> void:
 		"shell":
 			if a[2] < 2:
 				bark("fire", 0.45, 9.0)
-			else:
+			elif a[2] == 2:
 				bark("gun", 0.8, 30.0, true)
 		"clang":
 			_shell_fate = 0
+		"man_die":
+			if a[1].distance_to(tank_pos) < 45.0:
+				bark("man", 0.35, 17.0)
+		"ally_die":
+			bark("ally", 1.0, 5.0, true)
+		"arty":
+			if a[0].distance_to(tank_pos) < 42.0:
+				bark("arty", 0.5, 26.0)
+		"plane":
+			if a[0] == "fall":
+				get_tree().create_timer(2.6).timeout.connect(func():
+					if is_inside_tree():
+						bark("plane", 1.0, 30.0, true))
+		"loader":
+			if a[0]:
+				bark("loading", 0.6, 24.0)
 
 
 func hull_damage(amount: float, loud: bool, from := Vector3.INF) -> void:
@@ -494,22 +558,73 @@ func add_coal() -> void:
 	event("coal", [])
 
 
-func load_shell(kind: int) -> void:
-	if breech != 0:
+## One movement of the loader's job. They only work in order, and each
+## takes the time it takes.
+func loader(what: String, kind := 0) -> void:
+	if load_busy > 0.0 or state != "play":
 		return
-	if kind == 1 and ap <= 0:
-		kind = 2
-	if kind == 2 and he <= 0:
-		kind = 1
-	if (ap if kind == 1 else he) <= 0:
-		return
-	if kind == 1:
-		ap -= 1
-	else:
-		he -= 1
-	breech = kind
-	event("loaded", [kind])
-	bark("loaded", 0.35, 12.0)
+	match what:
+		"up":
+			if not fog_up:
+				load_busy = 0.8
+				bow_hold = false
+				event("loader", [true])
+		"down":
+			if fog_up:
+				_put_back()
+				load_busy = 0.7
+				event("loader", [false])
+		"pick":
+			if not fog_up or breech != 0 or chamber != 0 or arm_shell == kind:
+				return
+			_put_back()
+			if (ap if kind == 1 else he) <= 0:
+				return
+			if kind == 1:
+				ap -= 1
+			else:
+				he -= 1
+			load_busy = 0.65
+			event("armful", [kind])
+		"ram":
+			if fog_up and arm_shell != 0 and chamber == 0 and breech == 0:
+				load_busy = 0.55
+				event("ram", [arm_shell])
+		"close":
+			if fog_up and chamber != 0:
+				load_busy = 0.35
+				event("loaded", [chamber])
+				bark("loaded", 0.5, 11.0, true)
+
+
+func _put_back() -> void:
+	if arm_shell == 1:
+		ap += 1
+	elif arm_shell == 2:
+		he += 1
+	arm_shell = 0
+
+
+## 0 .. 1, how far the next round has got.
+func load_part() -> float:
+	return 1.0 if breech > 0 else 0.78 if chamber > 0 else 0.5 if arm_shell > 0 else 0.2 if fog_up else 0.0
+
+
+## A burst close by, as felt through the hull.
+func jolt(at: Vector3, power: float, reach: float) -> void:
+	var n := clampf(1.0 - at.distance_to(tank_pos) / reach, 0.0, 1.0)
+	shake = maxf(shake, n * n * power)
+	if n > 0.45 and lean < 1.0 and state == "play":
+		_dust(2)
+		flick = maxf(flick, 0.25)
+
+
+func _reset_gun() -> void:
+	fog_up = false
+	arm_shell = 0
+	chamber = 0
+	load_busy = 0.0
+	breech = 1
 
 
 func resupply() -> void:
@@ -645,6 +760,9 @@ func _do(id: int, what: String, arg) -> void:
 		"mark":
 			if post == "cap" and arg is Vector2:
 				marks = [[arg.x, arg.y]]
+		"loader":
+			if post == "fog" and arg is Array and arg.size() == 2:
+				loader(str(arg[0]), clampi(int(arg[1]), 0, 2))
 		"coal":
 			if post == "fog":
 				add_coal()
@@ -726,7 +844,7 @@ func _take_input(post: String, a: Array) -> void:
 			mg_hold = float(a[2]) > 0.5 and ati_gun == 1
 		"fog":
 			bow_pitch = clampf(float(a[1]), -0.16, 0.26)
-			bow_hold = float(a[2]) > 0.5
+			bow_hold = float(a[2]) > 0.5 and not fog_up and load_busy <= 0.0
 		"cap":
 			peri_yaw = float(a[0])
 			peri_pitch = clampf(float(a[1]), -1.15 if cap_mode > 0 else -0.5, 0.6)
@@ -773,8 +891,40 @@ func use(c: String) -> void:
 		"coal":
 			if my_post == "fog":
 				act("coal")
+		"load":
+			work_gun()
+		"rack_ap", "rack_he":
+			if my_post == "fog":
+				act("loader", ["pick" if fog_up else "up", 1 if c == "rack_ap" else 2])
+		"breech":
+			if my_post == "fog":
+				work_gun()
 	if c.begins_with("leak") and my_post == "fog":
 		act("leak", int(c.trim_prefix("leak")))
+
+
+## The next thing the loader's hands should do.
+func work_gun() -> void:
+	if not fog_up:
+		act("loader", ["up", 0])
+	elif breech != 0:
+		act("loader", ["down", 0])
+	elif chamber != 0:
+		act("loader", ["close", 0])
+	elif arm_shell != 0:
+		act("loader", ["ram", 0])
+	else:
+		act("loader", ["pick", want_shell + 1])
+
+
+## Turn her head to whatever comes next.
+func _look_at_work() -> void:
+	_guide = Vector2(-1.28, -0.30) if arm_shell == 0 and chamber == 0 and breech == 0 else Vector2(0.44, -0.12)
+	_guide_t = 0.7
+
+var _guide := Vector2.ZERO
+var _guide_t := 0.0
+var _rise := 0.0
 
 
 # ============================================================== main loop
@@ -798,7 +948,7 @@ func _process(delta: float) -> void:
 			_net_t -= dt
 			if _net_t <= 0.0 and multiplayer.get_peers().size() > 0:
 				_net_t = 1.0 / 15.0
-				_snap.rpc(_pack_state(), combat.snapshot())
+				_snap.rpc(_pack_state(), combat.snapshot(), war.snapshot())
 		else:
 			_net_t -= dt
 			if _net_t <= 0.0:
@@ -833,6 +983,7 @@ func host_step(dt: float) -> void:
 			combat.marked.clear()
 			cap_mode = 0
 			cap_wound = 0.0
+			_reset_gun()
 			event("retry", [])
 			mission.restart()
 			event("objective", [mission.text])
@@ -868,10 +1019,12 @@ func host_step(dt: float) -> void:
 		bark("press", 1.0, 30.0)
 	combat.noise = maxf(combat.noise, absf(tank_speed) * 0.045)
 	combat.host_update(dt)
+	war.step(dt)
 	_watch(dt)
 	mission.update(dt)
 	goal = mission.goal
 	hold_left = mission.hold_left
+	line = mission.line
 	# patching up in the lulls
 	_calm += dt
 	if _calm > 9.0:
@@ -935,14 +1088,9 @@ func _guns(dt: float) -> void:
 		var c: Transform3D = ext.cam_hatch.global_transform
 		# from the eye, so that something right on the armour can be hit
 		combat.fire_rifle(c.origin, -c.basis.z, 2.0 * _hand("cap"))
-	# the gunner feeds the cannon himself, breech at his elbow
-	if breech == 0:
-		load_t += dt * (1.7 if rally_t > 0.0 else 1.0) * (0.75 if ati_gun == 1 else 1.0)
-		if load_t >= LOAD_TIME:
-			load_t = 0.0
-			load_shell(want_shell + 1)
-	else:
-		load_t = 0.0
+	load_busy -= dt * (1.7 if rally_t > 0.0 else 1.0)
+	if breech == 0 and not fog_up and manned("fog") and combat.enemies.size() > 0:
+		bark("need", 1.0, 11.0, true)
 	# claws on the armour reach whoever is standing in the hatch
 	if cap_mode > 0:
 		var near := 0
@@ -1003,6 +1151,19 @@ func _watch(_dt: float) -> void:
 			bark("miss", 0.5, 14.0)
 
 
+## Open with the sight on the first enemies, not on the sky.
+func _first_look() -> void:
+	_settle(0.0)
+	for s in data.steps.slice(0, 9):
+		if s[0] == "camp":
+			var q := City.node_pos(int(s[1]), int(s[2]))
+			var v := (City.at(q.x, q.y, 1.0) - tank_pos - Vector3(0, 2.4, 0)) * Basis.from_euler(Vector3(_tilt.x, tank_yaw, _tilt.y))
+			turret_yaw = atan2(-v.x, -v.z)
+			gun_pitch = clampf(atan2(v.y, Vector2(v.x, v.z).length()), -0.2, 0.42)
+			peri_yaw = tank_yaw + turret_yaw
+			return
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _wounds:
 		_wounds.clear()
@@ -1013,11 +1174,11 @@ func _pack_state() -> Array:
 	var bits := 0
 	for i in leaks.size():
 		bits |= int(leaks[i]) << i
-	return [tank_pos.x, tank_pos.z, tank_yaw, tank_speed, yaw_rate, turret_yaw, gun_pitch, peri_yaw, peri_pitch, pressure, fire_heat, hull, breech, ap, he, combat.mg_ammo, combat.mg_heat, combat.mg_jam, bits, want_shell, goal, hold_left, input_l, input_r, order, combat.bow_ammo, combat.bow_heat, combat.bow_jam, ati_gun, load_t, cap_mode, cap_wound, cap_peril, rally_t, rally_cd, bow_pitch, combat.clip, combat.clip_t, combat.marked.keys()]
+	return [tank_pos.x, tank_pos.z, tank_yaw, tank_speed, yaw_rate, turret_yaw, gun_pitch, peri_yaw, peri_pitch, pressure, fire_heat, hull, breech, ap, he, combat.mg_ammo, combat.mg_heat, combat.mg_jam, bits, want_shell, goal, hold_left, input_l, input_r, order, combat.bow_ammo, combat.bow_heat, combat.bow_jam, ati_gun, [fog_up, arm_shell, chamber, line], cap_mode, cap_wound, cap_peril, rally_t, rally_cd, bow_pitch, combat.clip, combat.clip_t, combat.marked.keys()]
 
 
 @rpc("authority", "unreliable_ordered")
-func _snap(a: Array, foes: Array) -> void:
+func _snap(a: Array, foes: Array, front: Array) -> void:
 	if state == "load" or state == "cut":
 		return
 	var p := Vector3(a[0], tank_pos.y, a[1])
@@ -1051,7 +1212,10 @@ func _snap(a: Array, foes: Array) -> void:
 	combat.bow_heat = a[26]
 	combat.bow_jam = a[27]
 	ati_gun = a[28]
-	load_t = a[29]
+	fog_up = a[29][0]
+	arm_shell = a[29][1]
+	chamber = a[29][2]
+	line = a[29][3]
 	cap_mode = a[30]
 	cap_wound = a[31]
 	cap_peril = a[32]
@@ -1065,6 +1229,7 @@ func _snap(a: Array, foes: Array) -> void:
 	for id in a[38]:
 		combat.marked[id] = 1.0
 	combat.apply_snapshot(foes)
+	war.apply(front)
 
 
 # ============================================================ presentation
@@ -1082,6 +1247,7 @@ func _draw_world(dt: float) -> void:
 	if not multiplayer.is_server() or state == "down":
 		_place_ext(dt)
 	combat.render(dt)
+	war.render(dt)
 	_wheel.x += in_trav * dt * 5.0
 	_wheel.y += in_elev * dt * 5.0
 	_cabin(dt)
@@ -1111,7 +1277,9 @@ func _cabin(dt: float) -> void:
 	inner.lamps.drv_sig_fwd.visible = turn != Vector2.INF and absf(d) < 0.4
 	inner.lamps.drv_sig_left.visible = turn != Vector2.INF and d >= 0.4
 	inner.lamps.drv_sig_right.visible = turn != Vector2.INF and d <= -0.4
-	inner.breech_shell.visible = breech > 0
+	inner.breech_shell.visible = chamber > 0
+	inner.breech_door.position.y = lerpf(inner.breech_door.position.y, 1.55 if breech > 0 else 1.30, 1.0 - exp(-14.0 * dt))
+	_carry(dt)
 	inner.ammo_label.text = "PERF %02d EXPL %02d" % [ap, he]
 	inner.furnace_door.rotation.y = PI + (1.5 if fire_heat < 0.5 else 0.7)
 	for i in leaks.size():
@@ -1147,7 +1315,7 @@ func _work(_dt: float) -> void:
 	var back := inner.global_transform.affine_inverse()
 	var on := func(n: Node3D, p: Vector3) -> Vector3: return back * (n.global_transform * p)
 	avatars.mot.hands = [on.call(inner.lever_l, Vector3(0, 0.70, 0.03)), on.call(inner.lever_r, Vector3(0, 0.70, 0.03))]
-	avatars.fog.hands = [on.call(inner.bow_in, Vector3(-0.09, -0.02, 0.42)), on.call(inner.bow_in, Vector3(0, -0.10, 0.60))]
+	_loader_body(on)
 	_gunner_hands(on)
 	var out := cap_mode > 0
 	avatars.cap.target_pos = STAND.cap + (Vector3(0, 0.95, -0.1) if out else Vector3.ZERO)
@@ -1169,29 +1337,62 @@ func _work(_dt: float) -> void:
 ## Traverse and elevation, or the next round: rack behind him, breech on his left.
 func _gunner_hands(on: Callable) -> void:
 	var a: Avatar = avatars.ati
-	var k := load_t / LOAD_TIME
-	var item := ""
 	var lh: Vector3 = on.call(inner.wheel_trav, Vector3(0.215, 0, 0.09))
 	var rh: Vector3 = on.call(inner.wheel_elev, Vector3(0.18, 0, 0.09))
-	var yaw := 0.0
 	if ati_gun == 1:
 		lh = on.call(inner.coax, Vector3(0, -0.10, 0.56))
-	if breech == 0 and state == "play" and k > 0.08:
-		if k < 0.5:
-			yaw = -1.5
-			var y := 0.95 if want_shell == 1 else 1.38
-			lh = Vector3(2.2, y, -0.15)
-			rh = Vector3(2.2, y, 0.2)
-		else:
-			yaw = 1.35
-			item = "HE" if want_shell == 1 else "AP"
-			lh = Vector3.INF
-			rh = Vector3.INF
-	a.target_yaw = yaw
+	a.hands = [lh, rh]
+
+
+## At the bow gun, or on her feet behind the cannon with a shell in her arms.
+func _loader_body(on: Callable) -> void:
+	var a: Avatar = avatars.fog
+	a.seated = not fog_up
+	a.target_pos = LOAD_AT if fog_up else STAND.fog
+	var item := ["", "AP", "HE"][arm_shell] as String
 	if item != _in_hand:
 		_in_hand = item
 		a.set_held(item)
-	a.hands = [lh, rh]
+	if not fog_up:
+		a.target_yaw = 0.0
+		a.hands = [on.call(inner.bow_in, Vector3(-0.09, -0.02, 0.42)), on.call(inner.bow_in, Vector3(0, -0.10, 0.60))]
+	elif arm_shell > 0:
+		a.target_yaw = 0.46
+		a.hands = [Vector3.INF, Vector3.INF]
+	elif chamber > 0 or breech > 0:
+		a.target_yaw = 0.46
+		a.hands = [on.call(inner.breech_door, Vector3(0.10, 0, 0.08)), on.call(inner.breech_door, Vector3(0.36, 0, 0.04))]
+	else:
+		a.target_yaw = -1.2
+		var y := 0.95 if want_shell == 1 else 1.40
+		a.hands = [Vector3(2.2, y, 0.55), Vector3(2.2, y, 0.95)]
+
+
+## The loader's own view of the shell she is carrying.
+func _carry(_dt: float) -> void:
+	if _armful == null:
+		_armful = Node3D.new()
+		cam.add_child(_armful)
+		_armful.position = Vector3(0.02, -0.25, -0.62)
+		for he_ in [false, true]:
+			var m := TankInt.shell_kit(he_).instance(_armful, false, 2)
+			m.rotation = Vector3(0, -PI * 0.5 - 0.12, 0)
+		var k := Kit.new(8, Kit.T_LEATHER, 2.2, 0.006)
+		for s in [-1, 1]:
+			var w := Vector3(s * 0.16, -0.09, 0.10 - s * 0.07)
+			k.ball(Kit.xf(w, Vector3(0, 0, s * 0.5)), Vector3(0.055, 0.07, 0.075), Color(0.24, 0.16, 0.11), 8, 5)
+			for f in 4:
+				k.pipe([w + Vector3(0, 0.02, -0.05 + f * 0.028), w + Vector3(-s * 0.04, 0.0, -0.05 + f * 0.028), w + Vector3(-s * 0.075, 0.04, -0.05 + f * 0.028)], 0.016, Color(0.22, 0.15, 0.10), 5)
+			k.tex = Kit.T_CLOTH
+			k.pipe([w + Vector3(s * 0.01, -0.02, 0.04), w + Vector3(s * 0.12, -0.16, 0.30)], 0.065, Color(0.36, 0.30, 0.22), 8)
+			k.tex = Kit.T_LEATHER
+		k.instance(_armful, false, 2)
+	_armful.visible = arm_shell > 0 and my_post == "fog" and fog_up and state == "play"
+	_armful.get_child(0).visible = arm_shell == 1
+	_armful.get_child(1).visible = arm_shell == 2
+	_armful.position.y = -0.25 + 0.008 * sin(_t * 3.0) - maxf(load_busy, 0.0) * 0.25
+
+var _armful: Node3D
 
 var _in_hand := ""
 
@@ -1274,11 +1475,21 @@ func _seat_avatars(snap: bool) -> void:
 
 
 func _eye() -> Vector3:
+	if my_post == "fog" and _rise > 0.0:
+		var f := smoothstep(0.0, 1.0, _rise)
+		return TankInt.SEATS.bow.eye.lerp(LOAD_EYE, f) + Vector3(-0.35, 0, 0.0) * sin(f * PI)
 	return TankInt.SEATS[SEAT[my_post]].eye
 
 
 func _camera(dt: float) -> void:
-	var want := 1.0 if eye_in and state == "play" else 0.0
+	var want := 1.0 if eye_in and state == "play" and not (my_post == "fog" and fog_up) else 0.0
+	_rise = move_toward(_rise, 1.0 if fog_up else 0.0, dt / 0.6)
+	if _rise > 0.0 and my_post == "fog":
+		want = 0.0
+		_guide_t -= dt
+		if _guide_t > 0.0:
+			look_yaw = lerp_angle(look_yaw, _guide.x, 1.0 - exp(-8.0 * dt))
+			look_pitch = lerpf(look_pitch, _guide.y, 1.0 - exp(-8.0 * dt))
 	lean = move_toward(lean, want, dt / 0.38)
 	var jolt := Vector3(sin(_t * 61.0), cos(_t * 53.0), sin(_t * 47.0)) * shake
 	var c: ShaderMaterial = view[0].material
@@ -1365,6 +1576,7 @@ func _sounds(dt: float) -> void:
 		if e.type == Combat.WALKER and e.state != Combat.DEAD:
 			dread = maxf(dread, clampf(1.3 - e.pos.distance_to(tank_pos) / 120.0, 0.0, 1.0))
 	Sfx.loop("drone", (0.15 + 0.4 * dread) * on)
+	Sfx.loop("front", war.level * (0.62 if outside else 0.26) * duck * on)
 
 
 # ================================================================ cutscene
@@ -1375,8 +1587,11 @@ func _begin_cut(list: Array, after: String) -> void:
 	state = "cut"
 	optic.mode = ""
 	combat.clear_all()
+	war.clear()
+	war.set_scene(0, 0, 0.0)
 	cap_mode = 0
 	ati_gun = 0
+	_reset_gun()
 	_next_shot()
 
 
@@ -1398,7 +1613,21 @@ func _next_shot() -> void:
 	tank_pos = City.at(18, 30)
 	input_l = 0.0
 	input_r = 0.0
+	war.clear()
+	war.set_scene(0, 0, 0.0)
 	match shots[shot][0]:
+		"war", "fall":
+			# the crew's side of the line going forward
+			war.set_scene(20, 2, 0.9)
+			war._front = Vector2(0, -1)
+			war._head = Vector2(0, -1)
+			for i in 15:
+				war.men[-i - 1] = war._man(-i - 1, City.at(18 + (i % 5 - 2) * 4.2 + sin(i * 2.1) * 1.5, 32 - (i / 5) * 6.0 + cos(i * 1.7) * 2.0))
+			for i in 2:
+				war._enter(i)
+				war.tanks[i].pos = City.at(18 + War.SPOT[i].x * 0.7, 26 - i * 7)
+			if shots[shot][0] == "fall":
+				war.plane_down(62.0)
 		"giant":
 			var id := combat.spawn_walker(City.at(18, -62 + 12 * (shot % 2)))
 			combat.enemies[id].yaw = PI
@@ -1456,6 +1685,21 @@ func _run_cut(dt: float) -> void:
 			cam.position = City.at(18 - 2.0 * x, lerpf(-3.5, -5.5, f), 1.2)
 			cam.look_at(City.at(20.5, -14, 3.0))
 			cam.fov = 58
+		"war", "fall":
+			tank_speed = 2.4
+			tank_pos.z -= tank_speed * dt
+			_settle(dt)
+			goal = Vector2(18, -300)
+			war.step(dt)
+			if s[0] == "war":
+				cam.position = City.at(18 + 9.5 * x, tank_pos.z - 13.0, lerpf(1.5, 2.6, f))
+				cam.look_at(City.at(18 - 3.0 * x, tank_pos.z + 2.0, 1.6))
+				cam.fov = 60
+			else:
+				cam.position = City.at(18 + 5.0 * x, tank_pos.z + 9.0, 4.2)
+				cam.look_at(City.at(18, tank_pos.z - 50.0, lerpf(26.0, 6.0, smoothstep(0.1, 0.75, f))))
+				cam.fov = 66
+			cam.rotation += Vector3(sin(_t * 61.0), cos(_t * 53.0), 0) * shake * 0.02
 		"tank":
 			tank_speed = 2.6
 			input_l = 0.6
@@ -1469,6 +1713,7 @@ func _run_cut(dt: float) -> void:
 			_crew_shot(f)
 	_place_ext(dt)
 	combat.render(dt)
+	war.render(dt)
 	_cabin(dt)
 	inner.visor_cam.global_transform = ext.cam_visor.global_transform
 	Look.set_mode(cam, view[0], inside)
@@ -1510,6 +1755,8 @@ var _last_face := "cap"
 func _end_cut() -> void:
 	voice.hush()
 	combat.clear_all()
+	war.clear()
+	war.set_scene(0, 0, 0.0)
 	if _after == "over":
 		state = "done"
 		over.emit(true)
@@ -1521,6 +1768,7 @@ func _end_cut() -> void:
 	input_r = 0.0
 	gun_pitch = -0.05
 	state = "play"
+	_first_look()
 	title_t = 0.0
 	checkpoint()
 	_seat_avatars(true)

@@ -34,7 +34,7 @@ func update(dt: float) -> void:
 		_gun(dt)
 	if not g.manned("cap"):
 		_captain(dt)
-	if not g.manned("fog"):
+	if not g.manned("fog") or g.demo:
 		_bow(dt)
 
 
@@ -203,7 +203,7 @@ func _gun(dt: float) -> void:
 	g.in_trav = clampf(yaw * 5.0, -0.8, 0.8)
 	g.in_elev = clampf(pitch * 7.0, -0.8, 0.8)
 	# swarms get the machine gun, metal gets the cannon
-	g.ati_gun = 1 if best.type == Combat.CREATURE and best.pos.distance_to(g.tank_pos) < 62.0 and g.combat.mg_ammo > 0 and not g.combat.mg_jam else 0
+	g.ati_gun = 1 if best.type == Combat.CREATURE and best.pos.distance_to(g.tank_pos) < (62.0 if g.breech > 0 else 95.0) and g.combat.mg_ammo > 0 and not g.combat.mg_jam else 0
 	if g.ati_gun == 1:
 		_aim_t = 0.0
 		g.in_elev = clampf((atan2(v.y - _miss.y - 0.2, flat) - g.gun_pitch) * 7.0, -0.8, 0.8)
@@ -287,9 +287,49 @@ func _captain(dt: float) -> void:
 var _climb := 0.0
 
 
+## An empty cannon comes before her own gun. True while she is away from it.
+func _load(dt: float) -> bool:
+	var empty: bool = g.breech == 0 and (g.ap + g.he > 0 or g.arm_shell > 0 or g.chamber > 0)
+	if not empty and not g.fog_up:
+		return false
+	if g.load_busy > 0.0:
+		_hand_t = 0.0
+		return true
+	_hand_t += dt * (1.6 if g.rally_t > 0.0 else 1.0)
+	if not empty:
+		# stay by the breech a moment: the next one may be wanted at once
+		if _hand_t > 2.6:
+			g.loader("down")
+		return true
+	if _hand_t < (0.25 if not g.fog_up else 0.42):
+		return true
+	_hand_t = 0.0
+	if not g.fog_up:
+		g.loader("up")
+	elif g.chamber > 0:
+		g.loader("close")
+	elif g.arm_shell > 0:
+		g.loader("ram")
+	else:
+		var kind: int = g.want_shell + 1
+		if (g.ap if kind == 1 else g.he) <= 0:
+			kind = 3 - kind
+		g.loader("pick", kind)
+	return true
+
+var _hand_t := 0.0
+
+
 ## Bow gun: valves first, then the fire, then whatever crosses the nose.
 func _bow(dt: float) -> void:
 	g.bow_hold = false
+	if g.fire_heat < 0.72:
+		_coal_t += dt
+		if _coal_t > 2.6:
+			_coal_t = 0.0
+			g.add_coal()
+	if _load(dt):
+		return
 	for k in g.leaks.size():
 		if g.leaks[k]:
 			_leak_t += dt
@@ -302,11 +342,6 @@ func _bow(dt: float) -> void:
 		if _bow_belt_t > 6.0:
 			_bow_belt_t = 0.0
 			g.combat.load_bow()
-	if g.fire_heat < 0.72:
-		_coal_t += dt
-		if _coal_t > 2.6:
-			_coal_t = 0.0
-			g.add_coal()
 	var from: Vector3 = g.ext.bow_muzzle.global_position
 	for e in g.combat.enemies.values():
 		if e.type != Combat.CREATURE or e.state in [Combat.DEAD, Combat.CLING, Combat.THROWN]:

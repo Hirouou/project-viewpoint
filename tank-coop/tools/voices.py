@@ -18,7 +18,8 @@ SR=22050
 # within about two semitones of each speaker's own; further than that the
 # vocoder is heard instead of the person.
 #       speaker speed  Hz  body growl
-CAST={"cap":(6,1.20, 82,.94,.18),"mot":(8,1.28,112,.95,.12),"ati":(7,1.26, 93,.94,.16),"fog":(4,1.24,142,.95,.10),"rad":(9,1.24,100,.92,.22)}
+CAST={"cap":(6,1.20, 82,.94,.18),"mot":(8,1.28,112,.95,.12),"ati":(7,1.26, 93,.94,.16),"fog":(4,1.24,142,.95,.10),"rad":(9,1.24,100,.92,.22),
+      "mar":(5,1.26, 96,.93,.20),"big":(7,1.22, 88,.92,.22),"sol":(8,1.34,122,.95,.16)}
 
 def bp(x,lo,hi,sr,n=4): return sosfilt(butter(n,[lo,min(hi,sr*.49)],"band",fs=sr,output="sos"),x)
 
@@ -66,7 +67,7 @@ def act(who,text):
     x=resample_poly(x,SR,24000); x/=np.abs(x).max()
     x=squash(x,SR,.45 if shout else .30); x/=np.abs(x).max()
     x=np.tanh(x*(1.0 if hush else 1.5)); x/=np.abs(x).max()
-    far=who=="rad"
+    far=who in("rad","mar","big")
     # radio: narrow, driven, hissing. intercom: the same, closer and cleaner
     lo,hi,drive,hiss,lead,tail=(380,2900,4,.08,.12,.22) if far else (300,3400,3.6 if shout else 2.4 if hush else 3.0,.035,.05,.10)
     x=np.tanh(bp(x,lo,hi,SR)*drive); n=rng.normal(size=len(x)+int(SR*(lead+tail)))

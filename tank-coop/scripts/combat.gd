@@ -276,7 +276,7 @@ func _pack(pid: int, p: Dictionary, dt: float) -> void:
 				p.plan_t = rng.randf_range(2.5, 5.0)
 				for e in live:
 					e.goal = City.at(p.home.x + rng.randf_range(-9, 9), p.home.z + rng.randf_range(-9, 9))
-			if p.lost > 0 or dd < 48.0 or noise > 0.5 and dd < 260.0 and p.t > 1.0 or live.any(func(e): return e.hp < e.max):
+			if p.lost > 0 or dd < 48.0 or game.war.prey(p.home, 27.0) != 0 or noise > 0.5 and dd < 260.0 and p.t > 1.0 or live.any(func(e): return e.hp < e.max):
 				p.phase = "advance"
 				p.t = 0.0
 				p.lost = 0
@@ -508,6 +508,9 @@ func _creature(id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 			pack.start = pack.ids.size()
 			pack.lost = 0
 			stats.assault += 1
+	# soft targets first
+	if phase in ["assault", "advance"] and e.role == 0 and e.kind != HOWLER and _hunt_men(id, e, d, dt):
+		return
 	# arrived: crouch with the lamp hooded
 	if phase == "camp" and _flat(e.pos).distance_to(_flat(goal)) < 1.2:
 		e.vel = Vector3.ZERO
@@ -547,6 +550,29 @@ func _creature(id: int, e: Dictionary, dt: float, throw_off: bool) -> void:
 				e.from = e.pos
 				stats.leaps += 1
 				game.event("growl", [e.pos])
+
+
+## Infantry in the open is easier meat than armour. True while busy with it.
+func _hunt_men(id: int, e: Dictionary, d: float, dt: float) -> bool:
+	if d < 11.0:
+		return false
+	e.prey_t = e.get("prey_t", 0.0) - dt
+	if e.prey_t <= 0.0:
+		e.prey_t = 0.5
+		e.prey = game.war.prey(e.pos, minf(24.0, d))
+	var m: Dictionary = game.war.men.get(e.get("prey", 0), {})
+	if m.is_empty() or m.st == War.DOWN:
+		return false
+	e.state = RUN
+	_walk_to(id, e, m.pos, 7.4, dt)
+	if _flat(e.pos).distance_to(_flat(m.pos)) < 1.9:
+		if e.kind == SAPPER:
+			_detonate(id, e)
+		else:
+			game.war.fell(m.id, (m.pos - e.pos).normalized() * 4.0 + Vector3(0, 4.5, 0))
+			e.stun = 0.7
+			e.prey = 0
+	return true
 
 
 func _free_slot(e: Dictionary) -> int:
@@ -608,6 +634,7 @@ func _detonate(id: int, e: Dictionary) -> void:
 	if d < 6.0:
 		game.hull_damage(lerpf(16.0, 5.0, d / 6.0), true, p)
 	_blast(p, 3.6)
+	game.war.burst(p, 4.5)
 	game.event("boom", [p, 1])
 
 
@@ -697,6 +724,14 @@ func _turret(id: int, e: Dictionary, dt: float) -> void:
 	if e.state == DEAD:
 		return
 	var tpos: Vector3 = game.tank_pos
+	var speed: float = game.tank_speed
+	var yaw: float = game.tank_yaw
+	# it shares its shells out between everything with tracks
+	var pick: int = e.get("pick", -1)
+	if pick >= 0 and game.war.up(pick):
+		tpos = game.war.tanks[pick].pos
+		speed = game.war.tanks[pick].spd
+		yaw = game.war.tanks[pick].yaw
 	var to: Vector3 = tpos - e.pos
 	var d := Vector2(to.x, to.z).length()
 	if d > 230.0:
@@ -705,11 +740,12 @@ func _turret(id: int, e: Dictionary, dt: float) -> void:
 	e.yaw = lerp_angle(e.yaw, want, 1.0 - exp(-1.5 * dt))
 	if d < 190 and e.see and e.vis > 2.0 and e.t > 7.0 + d * 0.02 and absf(angle_difference(e.yaw, want)) < 0.08:
 		e.t = rng.randf_range(-1.5, 0.0)
+		e.pick = rng.randi_range(-1, 1)
 		var from: Vector3 = e.pos + Vector3(0, 3.4, 0) + _fwd(e.yaw) * 4.0
 		# lead the target, but miss more the faster it moves
 		var flight: float = from.distance_to(tpos) / 60.0
-		var miss := 0.6 + d * 0.016 + absf(game.tank_speed) * 0.35
-		var aim: Vector3 = tpos + _fwd(game.tank_yaw) * game.tank_speed * flight + Vector3(rng.randf_range(-miss, miss), 1.5, rng.randf_range(-miss, miss))
+		var miss := 0.6 + d * 0.016 + absf(speed) * 0.35
+		var aim: Vector3 = tpos + _fwd(yaw) * speed * flight + Vector3(rng.randf_range(-miss, miss), 1.5, rng.randf_range(-miss, miss))
 		var vel := (aim - from) / flight + Vector3(0, 0.5 * 9.8 * 0.4 * flight, 0)
 		spawn_shell(from, vel, 2, id)
 
@@ -851,6 +887,7 @@ func _walker(id: int, e: Dictionary, dt: float) -> void:
 			if _seg_dist(tpos + Vector3(0, 1.4, 0), a, b) < 2.7:
 				game.hull_damage(10.0 * dt, false, a)
 				stats.beam_hits += dt
+			game.war.beam(a, b)
 			for cid in enemies.keys():
 				var c: Dictionary = enemies[cid]
 				if c.type == CREATURE and c.state != DEAD and _seg_dist(c.pos + Vector3(0, 0.8, 0), a, b) < 1.4:
@@ -1057,7 +1094,7 @@ func on_shell(pos: Vector3, vel: Vector3, kind: int, _owner: int) -> void:
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.18, 0.18, 1.8) if kind < 2 else Vector3(0.3, 0.3, 1.2)
 	node.mesh = bm
-	node.material_override = Kit.color_mat(Color(1.0, 0.75, 0.35) if kind < 2 else Color(1.0, 0.25, 0.1), true)
+	node.material_override = Kit.color_mat(Color(1.0, 0.75, 0.35) if kind != 2 else Color(1.0, 0.25, 0.1), true)
 	add_child(node)
 	node.position = pos
 	Kit.halo(node, Vector3.ZERO, 1.6, Color(1.0, 0.5, 0.2, 0.7))
@@ -1103,13 +1140,16 @@ func _shell_hits(s: Dictionary) -> bool:
 			game.tank_hit(p)
 			explode(p, 3)
 			return true
+		if game.war.struck(p):
+			explode(p, 3)
+			return true
 	else:
 		for id in enemies:
 			var e: Dictionary = enemies[id]
 			if e.state == DEAD:
 				continue
 			if e.type == WALKER:
-				var dmg := _walker_hit(e, p, s.kind)
+				var dmg := _walker_hit(e, p, s.kind) * (0.3 if s.kind == 4 else 1.0)
 				if dmg > 0.0:
 					game.event("clang", [p])
 					game.event("hurt", [id, s.vel.normalized(), dmg])
@@ -1124,7 +1164,7 @@ func _shell_hits(s: Dictionary) -> bool:
 					if e.hp > (2.0 if s.kind == 0 else 1.0):
 						game.event("ricochet", [p])
 					game.event("hurt", [id, s.vel.normalized(), 1.0])
-					_hurt(id, e, 2.0 if s.kind == 0 else 1.0)
+					_hurt(id, e, 2.0 if s.kind == 0 else 0.5 if s.kind == 4 else 1.0)
 				elif e.kind == SAPPER:
 					_detonate(id, e)
 				else:
@@ -1161,7 +1201,12 @@ func _walker_hit(e: Dictionary, p: Vector3, kind: int) -> float:
 
 
 func explode(p: Vector3, kind: int) -> void:
-	# kind 0 AP, 1 HE, 2 enemy shell into ground, 3 enemy shell on hull
+	# kind 0 AP, 1 HE, 2 enemy shell into ground, 3 enemy shell on hull,
+	# 4 a shell from one of the other tanks
+	if kind == 2:
+		game.war.burst(p, 4.0)
+	elif kind == 4:
+		_blast(p, 2.6)
 	if kind == 1:
 		_blast(p, 8.5)
 		if p.distance_to(game.tank_pos) < 7.0:
@@ -1182,7 +1227,9 @@ func on_event(what: String, a: Array) -> void:
 			if a[2] >= 2:  # our own is played by the cabin
 				say.call("cannon", a[0], 1.0, 1.1, 220.0)
 		"boom":
-			Fx.boom(self, a[0], [0.6, 1.0, 0.7, 0.6][a[1]])
+			Fx.boom(self, a[0], [0.6, 1.0, 0.7, 0.6, 0.8][a[1]])
+			if a[1] != 3:
+				Fx.dirt(self, a[0], [0.4, 0.75, 0.6, 0.0, 0.5][a[1]])
 			say.call("explosion", a[0], 1.0, 1.0, 220.0)
 		"enemy_die":
 			if a[1] == CREATURE:

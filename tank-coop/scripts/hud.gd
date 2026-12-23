@@ -168,6 +168,8 @@ func _button(b: String, i: int, p: Vector2) -> bool:
 		"cap0", "cap1", "cap2":
 			g.act("hatch", int(b.substr(3)))
 			g.eye_in = true
+		"load0", "load1", "load2":
+			g.act("loader", ["down" if b == "load0" else "pick", int(b.substr(4))])
 		"spot", "rally":
 			g.act(b)
 		"ap", "he":
@@ -292,7 +294,7 @@ func _draw() -> void:
 	_hurt()
 	if g.state == "down":
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.10, 0.0, 0.0, clampf(g._down_t * 0.4 if g.multiplayer.is_server() else 0.7, 0, 0.92)))
-		_txt(size * Vector2(0.5, 0.46), "FORNALHA DESTRUÍDA", 58, RED, 1, stencil)
+		_txt(size * Vector2(0.5, 0.46), "A LINHA CAIU" if g.line_fell else "FORNALHA DESTRUÍDA", 58, RED, 1, stencil)
 		_txt(size * Vector2(0.5, 0.56), "Voltando ao último ponto de controle", 30, AMBER, 1)
 		return
 	if g.state == "done":
@@ -312,7 +314,7 @@ func _draw() -> void:
 			_commander()
 		"fog":
 			_bow_gunner()
-	if true:
+	if not g.fog_up or g.my_post != "fog":
 		_box("eye", Rect2(18, 146, 200, 48), "OLHAR O TANQUE" if g.eye_in else "VOLTAR À MIRA" if g.my_post != "mot" else "VOLTAR AO VISOR", false, AMBER, 26)
 	if g.posts.mot == 0:
 		for i in (5 if g.my_post == "fog" else 3):
@@ -399,8 +401,11 @@ func _top() -> void:
 		_txt(Vector2(size.x - 80 - w, 42), g.objective, 27, Color(0.97, 0.92, 0.82))
 	if g.hold_left > 0.0:
 		_txt(Vector2(size.x * 0.5, 104), "%d:%02d" % [int(g.hold_left) / 60, int(g.hold_left) % 60], 50, RED if g.hold_left < 11 else AMBER, 1)
+	if g.line >= 0.0:
+		_bar(Vector2(size.x * 0.5 - 130, 124), 260, g.line / 100.0, "", RED if g.line < 40.0 and fmod(_t, 0.5) < 0.25 else Color(0.62, 0.78, 0.45))
+		_txt(Vector2(size.x * 0.5 - 142, 135), "LINHA", 24, Color(0.9, 0.85, 0.75), 2)
 	if g.notice_t > 0.0:
-		_txt(Vector2(size.x * 0.5, 146), g.notice, 32, Color(1, 0.9, 0.6, minf(g.notice_t, 1.0)), 1)
+		_txt(Vector2(size.x * 0.5, 146 if g.line < 0.0 else 172), g.notice, 32, Color(1, 0.9, 0.6, minf(g.notice_t, 1.0)), 1)
 
 
 func _bar(p: Vector2, w: float, v: float, label: String, col: Color) -> void:
@@ -447,7 +452,7 @@ func _gunner() -> void:
 		if ready_:
 			_txt(Vector2(size.x - 111, size.y - 240), names[g.breech], 26, AMBER, 1)
 		else:
-			_bar(Vector2(size.x - 196, size.y - 240), 170, g.load_t / Game.LOAD_TIME, "CARREGANDO", RED)
+			_bar(Vector2(size.x - 196, size.y - 240), 170, g.load_part(), "FECHANDO" if g.chamber > 0 else "GRANADA VINDO" if g.arm_shell > 0 else "ANA NO CANHÃO" if g.fog_up else "VAZIO", RED)
 		_box("ap", Rect2(size.x - 372, size.y - 174, 164, 62), "PERF %d" % g.ap, g.want_shell == 0)
 		_box("he", Rect2(size.x - 372, size.y - 246, 164, 62), "EXPL %d" % g.he, g.want_shell == 1)
 	_stick()
@@ -496,13 +501,46 @@ func _commander() -> void:
 ## The bow gun, plus the fire and the valves she looks after from her seat.
 func _bow_gunner() -> void:
 	var c := g.combat
-	_mg_panel("ATIRAR", c.bow_ammo, c.bow_heat, c.bow_jam, 30)
 	var y := size.y - 330.0
-	_box("do_coal", Rect2(size.x - 372, size.y - 246, 164, 62), "CARVÃO", g.fire_heat < 0.55, RED if g.fire_heat < 0.4 else AMBER)
+	if g.fog_up:
+		_loader()
+		y = size.y - 396.0
+	else:
+		_mg_panel("ATIRAR", c.bow_ammo, c.bow_heat, c.bow_jam, 30)
+		var call_ := g.breech == 0 and fmod(_t, 0.7) < 0.45
+		_box("do_load", Rect2(size.x - 372, size.y - 322, 346, 62), "CARREGAR O CANHÃO", g.breech == 0, RED if call_ else AMBER, 30)
+		y = size.y - 396.0
+	_box("do_coal", Rect2(size.x - 372, size.y - 246, 164, 62) if not g.fog_up else Rect2(size.x - 196, size.y - 146, 170, 56), "CARVÃO", g.fire_heat < 0.55, RED if g.fire_heat < 0.4 else AMBER)
 	for i in g.leaks.size():
 		if g.leaks[i]:
 			_box("do_leak%d" % i, Rect2(size.x - 372, y, 346, 58), "FECHAR VAZAMENTO", true, RED, 28)
 			y -= 66
+
+
+## On her feet behind the cannon. One big button for the next movement; the
+## rack and the breech can be tapped as well.
+func _loader() -> void:
+	var step := "VOLTAR À METRALHA"
+	var hint := "Canhão pronto"
+	if g.breech == 0:
+		if g.chamber > 0:
+			step = "FECHAR"
+			hint = "Feche a culatra"
+		elif g.arm_shell > 0:
+			step = "EMPURRAR"
+			hint = "Empurre a granada para dentro"
+		else:
+			step = "PEGAR"
+			hint = "O atirador quer %s" % ("EXPLOSIVA" if g.want_shell == 1 else "PERFURANTE")
+	_txt(Vector2(size.x * 0.5, size.y * 0.27), hint, 34, Color(1, 0.9, 0.7), 1)
+	if step == "PEGAR":
+		var w := fmod(_t, 0.7) < 0.45
+		_box("load1", Rect2(size.x - 372, size.y - 322, 346, 78), "PERFURANTE  %d" % g.ap, g.want_shell == 0, RED if w and g.want_shell == 0 else AMBER, 34)
+		_box("load2", Rect2(size.x - 372, size.y - 234, 346, 78), "EXPLOSIVA  %d" % g.he, g.want_shell == 1, RED if w and g.want_shell == 1 else AMBER, 34)
+		_box("load0", Rect2(size.x - 372, size.y - 146, 164, 56), "LARGAR", false, DIM, 26)
+	else:
+		_box("do_load", Rect2(size.x - 372, size.y - 322, 346, 166), step, g.breech == 0, RED if g.breech == 0 else AMBER, 46 if g.breech == 0 else 34)
+	_bar(Vector2(size.x * 0.5 - 130, size.y * 0.30), 260, g.load_part(), "", AMBER)
 
 
 ## Small amber ticks over anything in plain view and far away: at this

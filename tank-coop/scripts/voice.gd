@@ -2,8 +2,8 @@ class_name Voice
 extends Node
 ## Crew and radio speech. Story lines queue up; barks only fill silence.
 
-const NAMES := {"cap": "CAPITÃO AMARO", "mot": "BETO", "ati": "CAIO", "fog": "ANA", "rad": "RÁDIO"}
-const COLORS := {"cap": Color(1.0, 0.78, 0.38), "mot": Color(0.62, 0.80, 0.55), "ati": Color(0.95, 0.52, 0.36), "fog": Color(0.92, 0.66, 0.62), "rad": Color(0.55, 0.78, 0.92)}
+const NAMES := {"cap": "CAPITÃO AMARO", "mot": "BETO", "ati": "CAIO", "fog": "ANA", "rad": "RÁDIO", "mar": "MARTELO", "big": "BIGORNA", "sol": "SOLDADO"}
+const COLORS := {"cap": Color(1.0, 0.78, 0.38), "mot": Color(0.62, 0.80, 0.55), "ati": Color(0.95, 0.52, 0.36), "fog": Color(0.92, 0.66, 0.62), "rad": Color(0.55, 0.78, 0.92), "mar": Color(0.72, 0.82, 0.52), "big": Color(0.72, 0.82, 0.52), "sol": Color(0.80, 0.80, 0.72)}
 
 var queue := []  # [who, text]
 var now := []  # [who, text, seconds left, story]

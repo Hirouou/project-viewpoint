@@ -8,6 +8,9 @@ const TIPS := [
 	"Bicho em cima do tanque? O motorista gira no lugar até ele cair.",
 	"Perto do fim da fita, recarregue antes que eles voltem.",
 	"Barulho atrai. Parado e quieto, o tanque some na neblina.",
+	"Canhão vazio? Quem está na metralhadora de baixo larga a arma e carrega na mão.",
+	"Na defesa, limpe primeiro quem passou dos sacos de areia.",
+	"Fique na linha. Longe dela, a posição cai.",
 	"Sem carvão não há pressão. Sem pressão o tanque não anda.",
 ]
 
@@ -154,7 +157,7 @@ const JOBS := {
 	"ati": ["CANHÃO", "Gira a torre. Troca entre o canhão e a metralhadora de cima.", "Caio"],
 	"mot": ["MOTORISTA", "Dirige com as duas alavancas e sacode os bichos.", "Beto"],
 	"cap": ["CAPITÃO", "Periscópio, binóculo e arma na escotilha. Marca alvos e dá o ritmo.", "Amaro"],
-	"fog": ["METRALHADORA", "Ao lado do motorista. A arma aponta para onde o tanque vira.", "Ana"],
+	"fog": ["METRALHADORA", "Aponta para onde o tanque vira. Também carrega o canhão na mão.", "Ana"],
 }
 
 

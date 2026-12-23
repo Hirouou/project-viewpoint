@@ -123,3 +123,36 @@ static func debris(parent: Node3D, pos: Vector3, dir: Vector3, n: int, size: flo
 			m.rotation = spin * t, 0.0, fall, fall)
 		tw.tween_interval(4.0)
 		tw.tween_callback(m.queue_free)
+
+
+## Earth thrown up by a shell: a dark column that hangs, then falls back.
+static func dirt(parent: Node3D, pos: Vector3, size := 1.0) -> void:
+	flash(parent, pos + Vector3(0, 1.5, 0), Color(1.0, 0.6, 0.25), 7.0 * size, 20.0 * size, 0.3)
+	_burst(parent, pos, 8, 0.32, Vector3.UP, 80, 4 * size, 9 * size, 1.6 * size, 3.2 * size, Vector3.ZERO, [Color(1, 0.88, 0.6, 1), Color(1, 0.42, 0.1, 0.8), Color(0.4, 0.05, 0, 0)], "puff", true)
+	_burst(parent, pos, 16, 1.7, Vector3.UP, 13, 9 * size, 23 * size, 1.0 * size, 2.6 * size, Vector3(0, -13, 0), [Color(0.12, 0.10, 0.085, 1), Color(0.14, 0.12, 0.105, 0.9), Color(0.17, 0.16, 0.15, 0)])
+	_burst(parent, pos, 12, 3.6, Vector3.UP, 70, 1.5 * size, 5 * size, 2.4 * size, 5.0 * size, Vector3(0.9, 0.5, 0.2), [Color(0.17, 0.155, 0.145, 0.8), Color(0.20, 0.19, 0.185, 0.45), Color(0.24, 0.24, 0.25, 0)])
+	_burst(parent, pos, 18, 1.9, Vector3.UP, 32, 10 * size, 21 * size, 0.18, 0.55, Vector3(0, -17, 0), [Color(0.10, 0.085, 0.075, 1), Color(0.10, 0.085, 0.075, 1), Color(0.10, 0.09, 0.08, 0)])
+
+
+## Something that keeps burning. Free the returned node to put it out.
+static func burn(parent: Node3D, pos: Vector3, size := 1.0, light := true) -> Node3D:
+	var n := Node3D.new()
+	parent.add_child(n)
+	n.position = pos
+	var f := _burst(n, Vector3.ZERO, 12, 0.8, Vector3.UP, 18, 1.5 * size, 3.5 * size, 0.7 * size, 1.7 * size, Vector3(0, 1.5, 0), [Color(1, 0.75, 0.35, 0.9), Color(1, 0.32, 0.07, 0.7), Color(0.4, 0.04, 0, 0)], "puff", true)
+	var s := _burst(n, Vector3(0, 1.2 * size, 0), 18, 6.0, Vector3.UP, 12, 2.4 * size, 4.4 * size, 1.6 * size, 4.6 * size, Vector3(0.7, 0.35, 0.2), [Color(0.05, 0.045, 0.045, 0.85), Color(0.07, 0.065, 0.065, 0.6), Color(0.12, 0.12, 0.125, 0)])
+	for p in [f, s]:
+		p.set_meta("keep", true)
+		p.one_shot = false
+		p.explosiveness = 0.0
+		p.damping_min = 0.0
+		p.damping_max = 0.2
+	if light:
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.5, 0.18)
+		l.light_energy = 2.2
+		l.omni_range = 11.0 * size
+		l.light_cull_mask = 1
+		n.add_child(l)
+		l.position = Vector3(0, 2, 0)
+	return n

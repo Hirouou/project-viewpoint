@@ -1,7 +1,7 @@
 extends Node
 ## Sound manager: one-shots (2D or positional) and named loops.
 
-const LOOPS := ["engine", "tracks", "wind", "furnace", "hiss", "alarm", "drone"]
+const LOOPS := ["engine", "tracks", "wind", "furnace", "hiss", "alarm", "drone", "front"]
 
 var streams := {}
 var takes := {}  # "mg" -> number of recordings mg_1, mg_2...
